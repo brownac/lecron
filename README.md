@@ -113,9 +113,11 @@ Common options for every element:
 
 - **`grid`** — CSS grid of children. Options: `columns` (1–12, default 12),
   `gap` (px), `items`. Each child uses `span`.
-- **`row`** — horizontal flex row. Options: `gap`, `align` (`start`, `center`,
+- **`row`** — flex row. Options: `gap`, `direction` (`row`, `row-reverse`,
+  `column`, `column-reverse`, default `row`), `align` (`start`, `center`,
   `end`, `stretch`), `justify` (`start`, `center`, `end`, `between`), `items`.
-- **`stack`** — vertical flex column. Options: `gap`, `items`.
+- **`stack`** — flex column. Options: `gap`, `direction` (`row`, `row-reverse`,
+  `column`, `column-reverse`, default `column`), `items`.
 - **`card`** — card surface. Options: `title`, `items`.
 - **`section`** — titled group; shows a native `<details>` when `title` is set.
   Options: `title`, `collapsed` (requires `title`), `items`.

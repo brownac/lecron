@@ -42,9 +42,12 @@ export interface GridElement extends ElementBase {
   items: UiElement[];
 }
 
+export type FlexDirection = "row" | "row-reverse" | "column" | "column-reverse";
+
 export interface RowElement extends ElementBase {
   type: "row";
   gap?: number;
+  direction?: FlexDirection;
   align?: "start" | "center" | "end" | "stretch";
   justify?: "start" | "center" | "end" | "between";
   items: UiElement[];
@@ -53,6 +56,7 @@ export interface RowElement extends ElementBase {
 export interface StackElement extends ElementBase {
   type: "stack";
   gap?: number;
+  direction?: FlexDirection;
   items: UiElement[];
 }
 
@@ -205,6 +209,7 @@ const ELEMENT_TYPES = [
 ] as const;
 
 const TEXT_TAGS = ["span", "div", "p", "code", "pre", "strong", "em", "b", "i", "h2", "h3", "small"];
+const FLEX_DIRECTIONS = ["row", "row-reverse", "column", "column-reverse"] as const;
 const IDENT_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const ID_RE = /^[A-Za-z0-9_-]+$/;
 const NAME_RE = /^[A-Za-z0-9_-]+$/;
@@ -527,7 +532,7 @@ function parseLayout(
         return { ...base, type: "grid", columns: columns as number, gap, items: parseItems(obj.items, where) };
       }
       case "row": {
-        checkKeys(obj, [...COMMON_KEYS, "gap", "align", "justify", "items"], where, type);
+        checkKeys(obj, [...COMMON_KEYS, "gap", "direction", "align", "justify", "items"], where, type);
         let gap: number | undefined;
         if (obj.gap !== undefined) {
           if (typeof obj.gap !== "number" || !Number.isInteger(obj.gap) || obj.gap < 0 || obj.gap > 200) {
@@ -543,17 +548,21 @@ function parseLayout(
         if (obj.justify !== undefined && !justifies.includes(obj.justify as string)) {
           fail(`${where}.justify: must be one of ${justifies.join(", ")}`);
         }
+        if (obj.direction !== undefined && !FLEX_DIRECTIONS.includes(obj.direction as FlexDirection)) {
+          fail(`${where}.direction: must be one of ${FLEX_DIRECTIONS.join(", ")}`);
+        }
         return {
           ...base,
           type: "row",
           gap,
+          direction: obj.direction as RowElement["direction"],
           align: obj.align as RowElement["align"],
           justify: obj.justify as RowElement["justify"],
           items: parseItems(obj.items, where),
         };
       }
       case "stack": {
-        checkKeys(obj, [...COMMON_KEYS, "gap", "items"], where, type);
+        checkKeys(obj, [...COMMON_KEYS, "gap", "direction", "items"], where, type);
         let gap: number | undefined;
         if (obj.gap !== undefined) {
           if (typeof obj.gap !== "number" || !Number.isInteger(obj.gap) || obj.gap < 0 || obj.gap > 200) {
@@ -561,7 +570,16 @@ function parseLayout(
           }
           gap = obj.gap as number;
         }
-        return { ...base, type: "stack", gap, items: parseItems(obj.items, where) };
+        if (obj.direction !== undefined && !FLEX_DIRECTIONS.includes(obj.direction as FlexDirection)) {
+          fail(`${where}.direction: must be one of ${FLEX_DIRECTIONS.join(", ")}`);
+        }
+        return {
+          ...base,
+          type: "stack",
+          gap,
+          direction: obj.direction as StackElement["direction"],
+          items: parseItems(obj.items, where),
+        };
       }
       case "card": {
         checkKeys(obj, [...COMMON_KEYS, "title", "items"], where, type);

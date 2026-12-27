@@ -177,8 +177,9 @@ function renderSection(
   return `<div${classAttr(el.className, ctx, "section-plain")}>${body}</div>`;
 }
 
-function rowStyle(gap?: number, align?: string, justify?: string): string {
+function flexStyle(gap?: number, direction?: string, align?: string, justify?: string): string {
   const parts: string[] = [];
+  if (direction) parts.push(`flex-direction: ${direction}`);
   if (gap !== undefined) parts.push(`gap: ${gap}px`);
   if (align) {
     parts.push(
@@ -227,8 +228,9 @@ function renderRow(
   st: RenderState
 ): string {
   const ctx: EvalContext = { bindings, now: st.now };
-  return `<div${classAttr(el.className, ctx, "el-row")}${rowStyle(
+  return `<div${classAttr(el.className, ctx, "el-row")}${flexStyle(
     el.gap,
+    el.direction,
     el.align,
     el.justify
   )}>${renderChildren(el.items, bindings, nodePath, loopPath, st)}</div>`;
@@ -242,7 +244,7 @@ function renderStack(
   st: RenderState
 ): string {
   const ctx: EvalContext = { bindings, now: st.now };
-  const style = el.gap !== undefined ? ` style="gap: ${el.gap}px"` : "";
+  const style = flexStyle(el.gap, el.direction);
   return `<div${classAttr(el.className, ctx, "el-stack")}${style}>${renderChildren(
     el.items,
     bindings,
