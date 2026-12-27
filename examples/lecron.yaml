@@ -1,0 +1,50 @@
+# Example lecron config. Copy this file to lecron.yaml and edit it.
+
+server:
+  host: 127.0.0.1
+  port: 8787
+  refresh: 15s
+
+title: Cron Dashboard
+subtitle: Cron run history, errors and logs
+
+sources:
+  logs_dir: ~/.local/share/lecron/logs
+  prompts_dir: ~/.local/share/lecron/prompts
+  crontab: true
+  runner_names:
+    - automation-runner
+  # usage_db: ~/.local/share/lecron/usage.db
+  usage_table: session_v2
+
+layout:
+  - type: summary
+    span: 12
+    metrics: [automations, runs, failed_24h, errors_24h, running, models_used, attempts_24h, tokens_24h]
+    tone:
+      failed_24h: bad
+      errors_24h: bad
+
+  - type: jobs
+    title: Automations
+    span: 6
+    collapsed: true
+    fields: [schedule, next_run, last_run, model]
+
+  - type: errors
+    title: Recent errors
+    span: 6
+    collapsed: true
+    limit: 10
+
+  - type: models
+    title: Model usage and limits
+    collapsed: true
+    columns: [model, status, resets, attempts, attempts_today, usage_limits, failures, tokens_input, tokens_output, tokens_total, last_used]
+
+  - type: runs
+    title: Runs
+    collapsed: true
+    columns: [status, automation, start_time, duration, model, tokens, details]
+    filters: [automation, status]
+    page_size: 25

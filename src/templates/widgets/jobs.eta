@@ -1,0 +1,31 @@
+<% if (it.cards.length === 0) { %>
+<div class="empty">No cron jobs found.</div>
+<% } else { %>
+<div class="job-grid">
+<% for (const job of it.cards) { %>
+  <div class="job-card">
+    <h3><%= job.slug %></h3>
+    <% for (const f of it.fields) { %>
+      <% if (f.key === "schedule") { %>
+      <div class="job-row"><span><%= f.label %></span><code><%= job.schedule %></code></div>
+      <% } else if (f.key === "next_run") { %>
+      <div class="job-row"><span><%= f.label %></span><strong><%= job.nextRun %></strong></div>
+      <% } else if (f.key === "last_run") { %>
+      <div class="job-row"><span><%= f.label %></span><strong><% if (job.lastRun) { %><span class="pill <%= job.lastRun.pill.cls %>"><%= job.lastRun.pill.label %></span> <span><%= job.lastRun.time %></span><% } else { %><span class="muted">No runs yet</span><% } %></strong></div>
+      <% } else if (f.key === "model") { %>
+      <div class="job-row"><span><%= f.label %></span><strong><%= job.model %></strong></div>
+      <% } else if (f.key === "run_count") { %>
+      <div class="job-row"><span><%= f.label %></span><strong><%= job.runCount %></strong></div>
+      <% } else if (f.key === "has_prompt") { %>
+      <div class="job-row"><span><%= f.label %></span><strong><%= job.hasPrompt ? "Yes" : "No" %></strong></div>
+      <% } %>
+    <% } %>
+    <% if (it.showLogButton && job.logHtmxUrl) { %>
+    <div class="job-row">
+      <button type="button" hx-get="<%= job.logHtmxUrl %>" hx-target="#log-dialog-body" hx-swap="innerHTML">View latest log</button>
+    </div>
+    <% } %>
+  </div>
+<% } %>
+</div>
+<% } %>

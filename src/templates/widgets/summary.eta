@@ -1,0 +1,8 @@
+<div class="summary-grid">
+<% for (const cell of it.cells) { %>
+  <div class="summary-card <%= cell.cls %>">
+    <div class="label"><%= cell.label %></div>
+    <div class="value"><%= cell.value %></div>
+  </div>
+<% } %>
+</div>

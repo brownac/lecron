@@ -1,0 +1,32 @@
+{
+  "name": "lecron",
+  "version": "0.1.0",
+  "description": "Config-driven cron run dashboard rendered with HTMX",
+  "type": "module",
+  "bin": {
+    "lecron": "dist/cli.js"
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "tsc && node scripts/copy-assets.mjs",
+    "test": "node --test dist/test/*.test.js",
+    "start": "node dist/cli.js examples/lecron.yaml",
+    "prepublishOnly": "npm run build"
+  },
+  "dependencies": {
+    "eta": "^4.6.2",
+    "yaml": "^2.9.1",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "htmx.org": "^2.0.11",
+    "typescript": "^7.1.2"
+  }
+}

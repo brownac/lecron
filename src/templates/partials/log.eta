@@ -1,0 +1,4 @@
+<h2><%= it.title %></h2>
+<div class="sub"><%= it.meta %></div>
+<pre><% for (let i = 0; i < it.lines.length; i++) { const line = it.lines[i]; %><% if (line.cls) { %><span class="<%= line.cls %>"><%= line.text %></span><% } else { %><%= line.text %><% } %><% if (i < it.lines.length - 1) { %>
+<% } %><% } %></pre>
