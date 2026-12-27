@@ -1,6 +1,7 @@
 # lecron-james
 
 [![CI](https://github.com/brownac/lecron/actions/workflows/ci.yml/badge.svg)](https://github.com/brownac/lecron/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/lecron-james)](https://www.npmjs.com/package/lecron-james)
 
 A small cron run dashboard driven by a YAML file. The server is written in
 TypeScript and uses HTMX for refresh, table filters, paging and the log viewer.
