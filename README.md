@@ -1,8 +1,13 @@
 # lecron
 
+[![CI](https://github.com/brownac/lecron/actions/workflows/ci.yml/badge.svg)](https://github.com/brownac/lecron/actions/workflows/ci.yml)
+
 A small cron run dashboard driven by a YAML file. The server is written in
-TypeScript, renders HTML with Eta templates, and uses HTMX for refresh, filters
-and the log viewer. It ships as an `npx` command.
+TypeScript and uses HTMX for refresh, table filters, paging and the log viewer.
+It ships as an `npx` command.
+
+The page is fully composable: `layout` is a tree of generic elements, and the
+data is read with `{{ expressions }}`. There are no fixed widget types.
 
 ## Quick start
 
@@ -28,7 +33,7 @@ Without a path argument, `lecron` reads `./lecron.yaml`, `./lecron.yml`, or
 
 Node 22 or newer is required.
 
-## Config reference
+## Config shape
 
 ```yaml
 server:
@@ -38,6 +43,8 @@ server:
 
 title: Cron Dashboard
 subtitle: Cron run history, errors and logs
+css: |               # optional extra CSS
+  .error-message { color: #a61b1b; }
 
 sources:
   logs_dir: ~/.local/share/lecron/logs
@@ -47,60 +54,152 @@ sources:
   usage_db: null             # optional SQLite file
   usage_table: session_v2
 
+components:                  # optional reusable elements
+  job-card:
+    type: card
+    title: "{{ job.slug }}"
+    items:
+      - type: text
+        value: "{{ job.schedule }}"
+
 layout:
-  - type: summary
-  - type: jobs
-  - type: models
-  - type: errors
-  - type: runs
+  - type: component
+    name: job-card
 ```
 
 Paths support a leading `~` and `$NAME` or `${NAME}` environment variables.
-Unknown keys, widget types and column names fail validation at startup.
+Unknown keys and element types fail validation at startup. Template syntax
+and filter names are also checked at startup.
 
-### Widgets
+## Data
 
-Every widget accepts these options:
+Expressions can use these fields from the data sources:
 
-| Option | Default | Meaning |
-|---|---|---|
-| `id` | type name | Stable HTMX id (letters, digits, `_`, `-`). Must be unique. |
-| `title` | depends on type | Heading text |
-| `span` | `12` | Grid width from 1 to 12 |
-| `collapsed` | `false` | Start inside a closed `<details>` element |
-
-**`summary`** shows metric cards.
-
-- `metrics`: `automations`, `runs`, `failed_24h`, `errors_24h`, `running`,
+- `summary`: `automations`, `runs`, `failed_24h`, `errors_24h`, `running`,
   `models_used`, `attempts_24h`, `tokens_24h`
-- `tone`: map of metric to `bad` or `plain`. A `bad` metric turns red when its
-  value is above zero.
+- `jobs`: each has `slug`, `schedule`, `command`, `run_count`, `last_run`,
+  `has_prompt`, `next_run`
+- `runs`: each has `automation`, `run_index`, `start_time`, `end_time`,
+  `duration_seconds`, `status`, `model`, `models_tried`, `model_attempts`,
+  `sessions`, `usage_limit_models`, `usage_limit_events`, `failed_models`,
+  `usage`, `errors`, `error_summary`, `lines_count`, `log_url`
+- `models`: each has `model`, `attempts`, `successes`, `usage_limits`,
+  `failures`, `tokens_input`, `tokens_output`, `tokens_reasoning`,
+  `tokens_cache_read`, `tokens_cache_write`, `tokens_total`, `cost`,
+  `last_used`, `last_usage_limit_at`, `last_success_at`, `attempts_today`,
+  `tokens_today`, `limited`, `resets_at`, `limit_policy`, `reset_utc`
+- `recent_errors`: each has `automation`, `time`, `message`, `log_url`,
+  `run_index`
+- `limit_info`: `free_models`, `reset_time`, `observed`
+- `generated_at`: timestamp of the snapshot
 
-**`jobs`** shows one card per cron job.
+Loop elements bind a variable (default `item`, table cells bind `row`).
+`each` also binds `loop` with `index`, `number`, `first` and `last`.
 
-- `fields`: `schedule`, `next_run`, `last_run`, `model`, `run_count`, `has_prompt`
-- `show_log_button`: `true` or `false`
+## Elements
 
-**`models`** shows a table of model usage.
+Common options for every element:
 
-- `columns`: `model`, `status`, `resets`, `attempts`, `attempts_today`,
-  `usage_limits`, `failures`, `tokens_input`, `tokens_output`, `tokens_total`,
-  `last_used`
-- `show_note`: show the limit note above the table
+| Option | Meaning |
+|---|---|
+| `type` | Element type (required) |
+| `id` | Stable HTMX id (letters, digits, `_`, `-`). Unique. |
+| `when` | Show the element only when this expression is true |
+| `span` | Grid width from 1 to 12 (top-level and inside `grid`) |
+| `class` | Extra CSS class name |
 
-**`errors`** shows recent error lines.
+### Containers
 
-- `limit`: maximum number of error items (default `15`)
+- **`grid`** — CSS grid of children. Options: `columns` (1–12, default 12),
+  `gap` (px), `items`. Each child uses `span`.
+- **`row`** — horizontal flex row. Options: `gap`, `align` (`start`, `center`,
+  `end`, `stretch`), `justify` (`start`, `center`, `end`, `between`), `items`.
+- **`stack`** — vertical flex column. Options: `gap`, `items`.
+- **`card`** — card surface. Options: `title`, `items`.
+- **`section`** — titled group; shows a native `<details>` when `title` is set.
+  Options: `title`, `collapsed` (requires `title`), `items`.
+- **`each`** — repeat `items` for each value in `over`. Options: `over`
+  (required), `as` (variable name, default `item`), `empty` (text when the list
+  is empty), `items`.
+- **`if`** — condition. Options: `when` (required), `items` (then branch),
+  `otherwise` (else branch).
+- **`component`** — insert a named piece from `components`. Options: `name`
+  (required), `vars` (map of variable name to expression, bound in the
+  component).
 
-**`runs`** shows runs with filters and paging.
+### Content
 
-- `columns`: `status`, `automation`, `start_time`, `duration`, `model`,
-  `tokens`, `details`
-- `filters`: `automation`, `status`, or both
-- `page_size`: rows per page (default `25`)
-- `sort`: `start_time desc` or `start_time asc`
+- **`metrics`** — grid of stat cards. `items` is a list of
+  `{ label, value, tone, when, class }`. `value` is required. `tone` adds a
+  class such as `bad` (for example `tone: "{{ failed > 0 ? 'bad' : '' }}"`).
+- **`table`** — data table with optional filters, sorting and paging.
+  - `rows` (required): expression returning a list
+  - `row_as`: cell variable name (default `row`)
+  - `columns` (required): list of `{ header, cell, when, class, title }`
+  - `filters`: list of `{ field, label, options }`; choices come from the
+    distinct values of `field` unless `options` is given
+  - `sort`: `"field asc"`, `"field desc"` or `{ field, dir }`
+  - `page_size`: rows per page (default 25, `0` disables paging)
+  - `empty`: text when there are no rows
+  - A `cell` is a template string or any element (or list of elements) rendered
+    with the row variable bound.
+- **`text`** — text from `value`. Options: `tag` (`span`, `div`, `p`, `code`,
+  `pre`, `strong`, `em`, `b`, `i`, `h2`, `h3`, `small`), `class`.
+- **`pill`** — status pill. Options: `value` (required), `label`, `class`.
+  Known statuses (`success`, `failed`, `running`, `incomplete`, `unknown`) get
+  a label and `status-*` class automatically.
+- **`button`** — opens a log (`action: log` with `slug` and `index`) or links
+  to a URL (`href`). Option: `label` (required).
+- **`expand`** — expandable table cell. Options: `summary` (required),
+  `value` (full text, defaults to `summary`).
 
-The log button column always appears on the runs table.
+## Expressions
+
+Any string value can contain `{{ expression }}`. A single expression returns
+the raw value (list, object, number); text interpolates as a string.
+
+- Paths: `summary.runs`, `runs.0.model`, `row.usage.tokens_total`
+- Operators: `!`, `-`, `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `>`, `<=`,
+  `>=`, `&&`, `||`, `?:` (ternary), `(...)`
+- Filters after `|`: `{{ runs | where('status', 'failed') | count }}`
+
+Available filters:
+
+| Filter | Result |
+|---|---|
+| `default(value)` | Fallback for null, undefined or empty string |
+| `time` | Formatted local date and time |
+| `clock` | Formatted time only |
+| `duration` | Seconds as `1m 5s` |
+| `compact` | Number as `1.2k`, `3.40M` |
+| `relative` | Time until a timestamp, e.g. `in 2h 5m` |
+| `status` | Status label |
+| `statusClass` | `status-<value>` |
+| `yesno` | `Yes` or `No` |
+| `lower`, `upper`, `trim`, `string`, `json` | Text helpers |
+| `join(sep)` | Join a list |
+| `count` | List, string or object length |
+| `sum(field?)` | Sum numbers or a field on each item |
+| `where(field, value?)` | Filter a list by field equality or truthiness |
+| `sort(field?, dir?)` | Copy of list sorted by field |
+| `limit(n)` | First `n` items |
+| `pluck(field)` | Field values from a list |
+| `uniq` | Unique items |
+| `recent(field, hours)` | Items whose date field is within the last hours |
+| `first`, `last`, `at(i)` | Item access |
+| `entries`, `keys` | Object conversion for loops |
+
+## Page behavior
+
+- The page renders fully on the server. Top-level elements refresh with HTMX
+  every `server.refresh` interval; section bodies refresh without losing their
+  open state.
+- Tables send HTMX GET requests to `/element/<id>` for filters and paging.
+  Top-level elements refresh through `/partial/<id>`.
+- Log buttons load `/log/:slug/:index` into a native dialog.
+- HTMX is bundled with the package. No CDN is used.
+- The JSON routes `/api/status` and `/api/log/:slug/:index` return the same data
+  shape as the earlier Python dashboard.
 
 ## Data sources
 
@@ -119,21 +218,9 @@ The log button column always appears on the runs table.
   `tokens_cache_write`, `cost`, and `time_updated`. Missing files or tables are
   ignored.
 
-The JSON routes `/api/status` and `/api/log/:slug/:index` return the same data
-shape as the earlier Python dashboard.
-
-## Page behavior
-
-- The page renders fully on the server. Each widget body refreshes with HTMX
-  every `server.refresh` interval.
-- Runs filters and paging send HTMX GET requests to `/widget/<id>`.
-- Log buttons load `/log/:slug/:index` into a native dialog.
-- Widgets collapse with native `<details>`, so state survives refreshes.
-- HTMX is bundled with the package. No CDN is used.
-
 ## Using existing logs
 
-Example config for the earlier freebuff layout:
+Example sources for the earlier freebuff layout:
 
 ```yaml
 sources:

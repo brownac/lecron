@@ -1,4 +1,9 @@
 # Example lecron config. Copy this file to lecron.yaml and edit it.
+# The page is composed from plain elements:
+#   containers: grid, row, stack, card, section, each, if, component
+#   content:    metrics, table, text, pill, button, expand
+# Strings support {{ expressions }} over the data (summary, jobs, runs,
+# models, recent_errors, limit_info, generated_at) and filters.
 
 server:
   host: 127.0.0.1
@@ -17,34 +22,222 @@ sources:
   # usage_db: ~/.local/share/lecron/usage.db
   usage_table: session_v2
 
-layout:
-  - type: summary
-    span: 12
-    metrics: [automations, runs, failed_24h, errors_24h, running, models_used, attempts_24h, tokens_24h]
-    tone:
-      failed_24h: bad
-      errors_24h: bad
+# Reusable pieces. Reference them with { type: component, name: ... }.
+components:
+  job-last-run:
+    type: row
+    items:
+      - type: text
+        value: Last run
+        class: muted
+      - type: if
+        when: "{{ job.last_run }}"
+        items:
+          - type: pill
+            value: "{{ job.last_run.status }}"
+          - type: text
+            value: "{{ job.last_run.start_time | time }}"
+        otherwise:
+          - type: text
+            value: No runs yet
+            class: muted
 
-  - type: jobs
+layout:
+  - type: metrics
+    id: summary
+    span: 12
+    items:
+      - label: Automations
+        value: "{{ summary.automations }}"
+      - label: Total runs
+        value: "{{ summary.runs }}"
+      - label: Failed (24h)
+        value: "{{ summary.failed_24h }}"
+        tone: "{{ summary.failed_24h > 0 ? 'bad' : '' }}"
+      - label: Error lines (24h)
+        value: "{{ summary.errors_24h }}"
+        tone: "{{ summary.errors_24h > 0 ? 'bad' : '' }}"
+      - label: Running now
+        value: "{{ summary.running }}"
+      - label: Models used
+        value: "{{ summary.models_used }}"
+      - label: Model attempts (24h)
+        value: "{{ summary.attempts_24h }}"
+      - label: Tokens (24h)
+        value: "{{ summary.tokens_24h | compact }}"
+
+  - type: section
+    id: jobs
     title: Automations
     span: 6
     collapsed: true
-    fields: [schedule, next_run, last_run, model]
+    items:
+      - type: each
+        over: "{{ jobs }}"
+        as: job
+        empty: No cron jobs found.
+        items:
+          - type: card
+            title: "{{ job.slug }}"
+            items:
+              - type: row
+                items:
+                  - type: text
+                    value: Schedule
+                    class: muted
+                  - type: text
+                    value: "{{ job.schedule }}"
+                    tag: code
+              - type: row
+                items:
+                  - type: text
+                    value: Next run
+                    class: muted
+                  - type: text
+                    value: "{{ job.next_run | time }}"
+              - type: component
+                name: job-last-run
+              - type: row
+                items:
+                  - type: text
+                    value: Model
+                    class: muted
+                  - type: text
+                    value: "{{ job.last_run.model | default('—') }}"
+              - type: if
+                when: "{{ job.last_run }}"
+                items:
+                  - type: button
+                    label: View latest log
+                    action: log
+                    slug: "{{ job.slug }}"
+                    index: "{{ job.last_run.run_index }}"
 
-  - type: errors
+  - type: section
+    id: errors
     title: Recent errors
     span: 6
     collapsed: true
-    limit: 10
+    items:
+      - type: each
+        over: "{{ recent_errors | limit(10) }}"
+        as: error
+        empty: No errors recorded.
+        items:
+          - type: card
+            items:
+              - type: stack
+                gap: 2
+                items:
+                  - type: row
+                    items:
+                      - type: text
+                        value: "{{ error.automation }} run #{{ error.run_index }}"
+                        tag: strong
+                      - type: text
+                        value: "{{ error.time | time }}"
+                        class: muted
+                  - type: text
+                    value: "{{ error.message }}"
+                    class: error-message
+              - type: button
+                label: View log
+                action: log
+                slug: "{{ error.automation }}"
+                index: "{{ error.run_index }}"
 
-  - type: models
+  - type: section
+    id: models
     title: Model usage and limits
     collapsed: true
-    columns: [model, status, resets, attempts, attempts_today, usage_limits, failures, tokens_input, tokens_output, tokens_total, last_used]
+    items:
+      - type: text
+        tag: p
+        class: sub note
+        value: "{{ limit_info.free_models }} {{ limit_info.reset_time }} {{ limit_info.observed }}"
+      - type: table
+        id: models-table
+        rows: "{{ models }}"
+        page_size: 100
+        empty: No model usage recorded yet.
+        columns:
+          - header: Model
+            cell:
+              type: text
+              value: "{{ row.model }}"
+              tag: code
+          - header: Status
+            cell:
+              type: pill
+              value: "{{ row.limited ? 'limited' : 'available' }}"
+              label: "{{ row.limited ? 'Limited' : 'Available' }}"
+              class: "{{ row.limited ? 'status-failed' : 'status-success' }}"
+          - header: Limit resets
+            cell: "{{ row.limited ? row.resets_at | relative : 'Daily 00:00 UTC' }}"
+          - header: Attempts
+            cell: "{{ row.attempts }}"
+          - header: Attempts today
+            cell: "{{ row.attempts_today }}"
+          - header: Usage limits
+            cell: "{{ row.usage_limits }}"
+          - header: Failures
+            cell: "{{ row.failures }}"
+          - header: Tokens in
+            cell: "{{ row.tokens_input | compact }}"
+          - header: Tokens out
+            cell: "{{ row.tokens_output | compact }}"
+          - header: Total tokens
+            cell: "{{ row.tokens_total | compact }}"
+          - header: Last used
+            cell: "{{ row.last_used | time }}"
 
-  - type: runs
+  - type: section
+    id: runs
     title: Runs
     collapsed: true
-    columns: [status, automation, start_time, duration, model, tokens, details]
-    filters: [automation, status]
-    page_size: 25
+    items:
+      - type: table
+        id: runs-table
+        rows: "{{ runs }}"
+        sort: start_time desc
+        page_size: 25
+        filters:
+          - field: automation
+            label: All automations
+          - field: status
+            label: All statuses
+            options: [success, failed, running, incomplete]
+        columns:
+          - header: Status
+            cell:
+              type: pill
+              value: "{{ row.status }}"
+          - header: Automation
+            cell:
+              type: row
+              items:
+                - type: text
+                  value: "{{ row.automation }}"
+                - type: text
+                  value: "#{{ row.run_index }}"
+                  class: muted
+          - header: Started
+            cell: "{{ row.start_time | time }}"
+          - header: Duration
+            cell: "{{ row.duration_seconds | duration }}"
+          - header: Model
+            cell: "{{ row.model | default('—') }}"
+          - header: Tokens
+            title: "{{ row.usage ? row.usage.tokens_total : '' }}"
+            cell: "{{ row.usage ? row.usage.tokens_total | compact : '—' }}"
+          - header: Details
+            cell:
+              type: expand
+              summary: "{{ row.status == 'failed' ? row.error_summary | default('Failed') : row.status == 'running' ? 'In progress' : row.status == 'incomplete' ? 'No final status line in log' : row.models_tried | count > 1 ? 'Switched models: ' + (row.models_tried | join(', ')) : '' }}"
+          - header: ""
+            cell:
+              type: button
+              label: View log
+              action: log
+              slug: "{{ row.automation }}"
+              index: "{{ row.run_index }}"

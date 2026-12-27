@@ -2,6 +2,10 @@
   "name": "lecron",
   "version": "0.1.0",
   "description": "Config-driven cron run dashboard rendered with HTMX",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/brownac/lecron.git"
+  },
   "type": "module",
   "bin": {
     "lecron": "dist/cli.js"

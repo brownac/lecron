@@ -130,7 +130,7 @@ function run(): void {
   if (args.port) config.server.port = args.port;
 
   if (args.check) {
-    console.log(`Config OK: ${configPath} (${config.layout.length} widgets)`);
+    console.log(`Config OK: ${configPath} (${config.layout.length} top-level elements)`);
     return;
   }
 

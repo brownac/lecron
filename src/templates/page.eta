@@ -4,9 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title><%= it.title %></title>
-<link rel="stylesheet" href="/assets/style.css">
+<link rel="stylesheet" href="/assets/style.css?v=<%= it.assetVersion %>">
+<% if (it.css) { %><style><%~ it.css %></style><% } %>
 <script src="/assets/htmx.min.js"></script>
-<script src="/assets/app.js" defer></script>
+<script src="/assets/app.js?v=<%= it.assetVersion %>" defer></script>
 </head>
 <body>
 <header>
@@ -20,29 +21,7 @@
   </div>
 </header>
 <main>
-  <div class="layout">
-  <% for (const w of it.widgets) { %>
-    <section class="widget span-<%= w.span %>" id="widget-<%= w.id %>">
-    <% if (w.type !== "summary") { %>
-      <details<%= w.collapsed ? "" : " open" %>>
-        <summary><h2><%= w.title %></h2></summary>
-    <% } else if (w.title) { %>
-      <div class="widget-head"><h2><%= w.title %></h2></div>
-    <% } %>
-        <div class="widget-body" id="body-<%= w.id %>"<% if (w.refreshMs > 0) { %> hx-get="/widget/<%= w.id %>" hx-trigger="every <%= w.refreshMs %>ms" hx-swap="innerHTML"<% if (w.includeSelector) { %> hx-include="<%= w.includeSelector %>"<% } %><% } %>>
-    <% if (w.type === "summary") { %><%~ include("widgets/summary", w) %>
-    <% } else if (w.type === "jobs") { %><%~ include("widgets/jobs", w) %>
-    <% } else if (w.type === "models") { %><%~ include("widgets/models", w) %>
-    <% } else if (w.type === "errors") { %><%~ include("widgets/errors", w) %>
-    <% } else if (w.type === "runs") { %><%~ include("widgets/runs", w) %>
-    <% } %>
-        </div>
-    <% if (w.type !== "summary") { %>
-      </details>
-    <% } %>
-    </section>
-  <% } %>
-  </div>
+  <div class="layout"><%~ it.layoutHtml %></div>
 </main>
 
 <dialog id="log-dialog">

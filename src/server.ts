@@ -5,9 +5,9 @@ import { fileURLToPath } from "node:url";
 import type { LecronConfig } from "./config.js";
 import { getRunLog } from "./data/logs.js";
 import { buildStatus } from "./data/status.js";
+import { fmtClock } from "./format.js";
+import { renderElementPartial, renderLog, renderPage, renderPartial } from "./render.js";
 import type { Status } from "./types.js";
-import { renderLog, renderPage, renderWidget } from "./render.js";
-import { buildLogVM, buildPageVM, buildWidgetVM, fmtClock } from "./view.js";
 
 const assetsDir = fileURLToPath(new URL("./assets/", import.meta.url));
 
@@ -44,6 +44,14 @@ function sendText(req: IncomingMessage, res: ServerResponse, code: number, text:
   send(req, res, code, text, "text/plain; charset=utf-8");
 }
 
+function decodeSegment(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch {
+    return null;
+  }
+}
+
 export function createLecronServer(config: LecronConfig) {
   let cache: { at: number; status: Status } | null = null;
   const getStatus = (): Status => {
@@ -64,8 +72,7 @@ export function createLecronServer(config: LecronConfig) {
 
     if (path === "/" || path === "/index.html") {
       const now = new Date();
-      const html = renderPage(buildPageVM(config, getStatus(), now));
-      sendHtml(req, res, html);
+      sendHtml(req, res, renderPage(config, getStatus(), now));
       return;
     }
 
@@ -74,42 +81,42 @@ export function createLecronServer(config: LecronConfig) {
       return;
     }
 
-    const widgetMatch = /^\/widget\/([^/]+)$/.exec(path);
-    if (widgetMatch) {
-      let widgetId: string;
-      try {
-        widgetId = decodeURIComponent(widgetMatch[1]);
-      } catch {
-        sendText(req, res, 400, "Bad widget id");
+    const partialMatch = /^\/partial\/([^/]+)$/.exec(path);
+    if (partialMatch) {
+      const id = decodeSegment(partialMatch[1]);
+      if (id === null) {
+        sendText(req, res, 400, "Bad element id");
         return;
       }
-      const widget = config.layout.find((item) => item.id === widgetId);
-      if (!widget) {
-        sendText(req, res, 404, "Widget not found");
+      const html = renderPartial(config, getStatus(), id, url.searchParams, new Date());
+      if (html === null) {
+        sendText(req, res, 404, "Element not found");
         return;
       }
-      const now = new Date();
-      const vm = buildWidgetVM(
-        widget,
-        getStatus(),
-        config,
-        {
-          automation: url.searchParams.get("automation"),
-          status: url.searchParams.get("status"),
-          page: url.searchParams.get("page"),
-        },
-        now
-      );
-      sendHtml(req, res, renderWidget(vm));
+      sendHtml(req, res, html);
+      return;
+    }
+
+    const elementMatch = /^\/element\/([^/]+)$/.exec(path);
+    if (elementMatch) {
+      const id = decodeSegment(elementMatch[1]);
+      if (id === null) {
+        sendText(req, res, 400, "Bad element id");
+        return;
+      }
+      const html = renderElementPartial(config, getStatus(), id, url.searchParams, new Date());
+      if (html === null) {
+        sendText(req, res, 404, "Element not found");
+        return;
+      }
+      sendHtml(req, res, html);
       return;
     }
 
     const logMatch = /^\/log\/([^/]+)\/(\d+)$/.exec(path);
     if (logMatch) {
-      let slug: string;
-      try {
-        slug = decodeURIComponent(logMatch[1]);
-      } catch {
+      const slug = decodeSegment(logMatch[1]);
+      if (slug === null) {
         sendText(req, res, 400, "Bad log path");
         return;
       }
@@ -119,8 +126,7 @@ export function createLecronServer(config: LecronConfig) {
         sendText(req, res, 404, "Log not found");
         return;
       }
-      const vm = buildLogVM(`${slug} run #${index}`, text);
-      sendHtml(req, res, renderLog(vm));
+      sendHtml(req, res, renderLog(`${slug} run #${index}`, text));
       return;
     }
 
@@ -132,10 +138,8 @@ export function createLecronServer(config: LecronConfig) {
 
     const apiLogMatch = /^\/api\/log\/([^/]+)\/(\d+)$/.exec(path);
     if (apiLogMatch) {
-      let slug: string;
-      try {
-        slug = decodeURIComponent(apiLogMatch[1]);
-      } catch {
+      const slug = decodeSegment(apiLogMatch[1]);
+      if (slug === null) {
         sendText(req, res, 400, "Bad log path");
         return;
       }

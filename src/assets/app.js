@@ -1,6 +1,10 @@
 (function () {
   "use strict";
 
+  function pageInput(form) {
+    return form && form.querySelector("input[data-page-input]");
+  }
+
   // Pager buttons set the hidden page field before HTMX sends the request.
   document.addEventListener(
     "click",
@@ -11,7 +15,7 @@
       if (!pager) return;
       var formId = pager.getAttribute("data-form");
       var form = formId && document.getElementById(formId);
-      var input = form && form.querySelector('input[name="page"]');
+      var input = pageInput(form);
       if (input) input.value = pager.getAttribute("data-page");
     },
     true
@@ -24,7 +28,7 @@
       var target = event.target;
       if (!target || !target.matches || !target.matches("[data-filter]")) return;
       var form = target.closest("form");
-      var input = form && form.querySelector('input[name="page"]');
+      var input = pageInput(form);
       if (input) input.value = "1";
     },
     true
