@@ -41,7 +41,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: package-tarball
-          path: lecron-ui-*.tgz
+          path: lecron-james-*.tgz
           retention-days: 7
 
   publish:
@@ -69,6 +69,6 @@ jobs:
         run: npm install -g npm@latest
 
       - name: Stage publish
-        run: npm stage publish lecron-ui-*.tgz --access public --provenance --ignore-scripts
+        run: npm stage publish lecron-james-*.tgz --access public --provenance --ignore-scripts
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}

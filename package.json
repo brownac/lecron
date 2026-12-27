@@ -1,5 +1,5 @@
 {
-  "name": "lecron-ui",
+  "name": "lecron-james",
   "version": "0.1.0",
   "description": "Config-driven cron run dashboard rendered with HTMX",
   "repository": {
@@ -8,7 +8,7 @@
   },
   "type": "module",
   "bin": {
-    "lecron-ui": "dist/cli.js"
+    "lecron-james": "dist/cli.js"
   },
   "files": [
     "dist",

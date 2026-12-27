@@ -1,4 +1,4 @@
-# lecron-ui
+# lecron-james
 
 [![CI](https://github.com/brownac/lecron/actions/workflows/ci.yml/badge.svg)](https://github.com/brownac/lecron/actions/workflows/ci.yml)
 
@@ -12,9 +12,9 @@ data is read with `{{ expressions }}`. There are no fixed widget types.
 ## Quick start
 
 ```sh
-npx lecron-ui --init                 # write an example lecron.yaml
-npx lecron-ui --check lecron.yaml    # validate the config
-npx lecron-ui lecron.yaml            # start the server
+npx lecron-james --init                 # write an example lecron.yaml
+npx lecron-james --check lecron.yaml    # validate the config
+npx lecron-james lecron.yaml            # start the server
 ```
 
 Options:
@@ -28,7 +28,7 @@ Options:
 | `--help`, `-h` | Show help |
 | `--version`, `-v` | Show the version |
 
-Without a path argument, `lecron-ui` reads `./lecron.yaml`, `./lecron.yml`, or
+Without a path argument, `lecron-james` reads `./lecron.yaml`, `./lecron.yml`, or
 `~/.config/lecron/config.yaml`.
 
 Node 22 or newer is required.
