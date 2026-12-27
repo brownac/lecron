@@ -77,10 +77,10 @@ function parseArgs(argv: string[]): CliArgs {
 }
 
 function usage(): string {
-  return `lecron - config-driven cron run dashboard
+  return `lecron-ui - config-driven cron run dashboard
 
 Usage:
-  lecron [config.yaml] [options]
+  lecron-ui [config.yaml] [options]
 
 Options:
   --init          Write an example lecron.yaml and exit
@@ -90,7 +90,7 @@ Options:
   -h, --help      Show this help
   -v, --version   Show the version
 
-Without a config path, lecron reads ./lecron.yaml, ./lecron.yml, or
+Without a config path, lecron-ui reads ./lecron.yaml, ./lecron.yml, or
 ~/.config/lecron/config.yaml.`;
 }
 
@@ -136,11 +136,11 @@ function run(): void {
 
   const server = createLecronServer(config);
   server.on("error", (error) => {
-    console.error(`lecron: ${error.message}`);
+    console.error(`lecron-ui: ${error.message}`);
     process.exit(1);
   });
   server.listen(config.server.port, config.server.host, () => {
-    console.log(`lecron listening on http://${config.server.host}:${config.server.port}`);
+    console.log(`lecron-ui listening on http://${config.server.host}:${config.server.port}`);
     console.log(`config: ${configPath}`);
   });
 
@@ -156,7 +156,7 @@ try {
   run();
 } catch (error) {
   if (error instanceof ConfigError || error instanceof CliError) {
-    console.error(`lecron: ${error.message}`);
+    console.error(`lecron-ui: ${error.message}`);
     process.exit(1);
   }
   console.error(error);

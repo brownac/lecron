@@ -1414,6 +1414,6 @@ export function resolveConfigPath(inputPath?: string): string {
   const found = discoverConfigPath();
   if (found) return found;
   throw new ConfigError(
-    "No config file found. Pass a YAML file path, or run `lecron --init` to create lecron.yaml."
+    "No config file found. Pass a YAML file path, or run `lecron-ui --init` to create lecron.yaml."
   );
 }
