@@ -6,7 +6,7 @@ import type { LecronConfig } from "./config.js";
 import { getRunLog } from "./data/logs.js";
 import { buildStatus } from "./data/status.js";
 import { fmtClock } from "./format.js";
-import { renderElementPartial, renderLog, renderPage, renderPartial } from "./render.js";
+import { renderElementPartial, renderLog, renderPage, renderPartial, renderSectionPage } from "./render.js";
 import type { Status } from "./types.js";
 
 const assetsDir = fileURLToPath(new URL("./assets/", import.meta.url));
@@ -81,6 +81,22 @@ export function createLecronServer(config: LecronConfig) {
       return;
     }
 
+    const sectionMatch = /^\/section\/([^/]+)$/.exec(path);
+    if (sectionMatch) {
+      const id = decodeSegment(sectionMatch[1]);
+      if (id === null) {
+        sendText(req, res, 400, "Bad section id");
+        return;
+      }
+      const html = renderSectionPage(config, getStatus(), id, new Date());
+      if (html === null) {
+        sendText(req, res, 404, "Section not found");
+        return;
+      }
+      sendHtml(req, res, html);
+      return;
+    }
+
     const partialMatch = /^\/partial\/([^/]+)$/.exec(path);
     if (partialMatch) {
       const id = decodeSegment(partialMatch[1]);
@@ -115,36 +131,36 @@ export function createLecronServer(config: LecronConfig) {
 
     const logMatch = /^\/log\/([^/]+)\/(\d+)$/.exec(path);
     if (logMatch) {
-      const slug = decodeSegment(logMatch[1]);
-      if (slug === null) {
+      const job = decodeSegment(logMatch[1]);
+      if (job === null) {
         sendText(req, res, 400, "Bad log path");
         return;
       }
       const index = Number.parseInt(logMatch[2], 10);
-      const text = getRunLog(config.sources.logsDir, slug, index);
+      const text = getRunLog(config.sources.logsDir, job, index, config.parse);
       if (text === null) {
         sendText(req, res, 404, "Log not found");
         return;
       }
-      sendHtml(req, res, renderLog(`${slug} run #${index}`, text));
+      sendHtml(req, res, renderLog(`${job} run #${index}`, text));
       return;
     }
 
     if (path === "/api/status") {
-      const payload = JSON.stringify(buildStatus(config));
+      const payload = JSON.stringify(getStatus());
       send(req, res, 200, payload, "application/json; charset=utf-8");
       return;
     }
 
     const apiLogMatch = /^\/api\/log\/([^/]+)\/(\d+)$/.exec(path);
     if (apiLogMatch) {
-      const slug = decodeSegment(apiLogMatch[1]);
-      if (slug === null) {
+      const job = decodeSegment(apiLogMatch[1]);
+      if (job === null) {
         sendText(req, res, 400, "Bad log path");
         return;
       }
       const index = Number.parseInt(apiLogMatch[2], 10);
-      const text = getRunLog(config.sources.logsDir, slug, index);
+      const text = getRunLog(config.sources.logsDir, job, index, config.parse);
       if (text === null) {
         sendText(req, res, 404, "Log not found");
         return;

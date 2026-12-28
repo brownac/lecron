@@ -1,17 +1,13 @@
 import { execFileSync } from "node:child_process";
-import { iso } from "./logs.js";
+import { iso, normalizeRegexSource } from "./logs.js";
 
 export interface CronJob {
-  slug: string;
+  job: string;
   schedule: string;
   command: string;
 }
 
 const CRON_LINE_RE = /^(?<schedule>(?:\S+\s+){5})(?<command>.+)$/;
-
-function escapeRegex(value: string): string {
-  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-}
 
 export function cronValues(field: string, low: number, high: number): Set<number> {
   const values = new Set<number>();
@@ -81,8 +77,8 @@ export function nextRunTime(schedule: string, now: Date): string | null {
   return null;
 }
 
-export function getCronJobs(runnerNames: string[]): CronJob[] {
-  const jobs: CronJob[] = [];
+export function getCronJobs(cronMatch: string | null): CronJob[] {
+  if (!cronMatch) return [];
   let lines: string[] = [];
   try {
     const stdout = execFileSync("crontab", ["-l"], {
@@ -92,30 +88,32 @@ export function getCronJobs(runnerNames: string[]): CronJob[] {
     });
     lines = stdout.split("\n");
   } catch {
-    lines = [];
+    return [];
   }
 
-  const cleanNames = runnerNames.map((name) => name.trim()).filter(Boolean);
-  if (cleanNames.length === 0) return jobs;
-  const runnerRe = new RegExp(`(?:${cleanNames.map(escapeRegex).join("|")})\\s+([A-Za-z0-9_.-]+)`);
+  let re: RegExp;
+  try {
+    re = new RegExp(normalizeRegexSource(cronMatch));
+  } catch {
+    return [];
+  }
 
+  const jobs: CronJob[] = [];
   const seen = new Set<string>();
   for (const line of lines) {
     const stripped = line.trim();
     if (!stripped || stripped.startsWith("#")) continue;
     const match = CRON_LINE_RE.exec(line);
     if (!match?.groups) continue;
-    const runnerMatch = runnerRe.exec(match.groups.command);
-    if (!runnerMatch) continue;
-    const slug = runnerMatch[1];
-    if (seen.has(slug)) continue;
-    seen.add(slug);
+    const command = match.groups.command.trim();
+    const m = re.exec(command);
+    if (!m) continue;
+    const groups = m.groups as Record<string, string> | undefined;
+    const job = groups?.job ?? groups?.slug ?? m[1] ?? "";
+    if (!job || seen.has(job)) continue;
+    seen.add(job);
     const schedule = match.groups.schedule.trim().split(/\s+/).join(" ");
-    jobs.push({
-      slug,
-      schedule,
-      command: match.groups.command.trim(),
-    });
+    jobs.push({ job, schedule, command });
   }
   return jobs;
 }

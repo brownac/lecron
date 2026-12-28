@@ -9,15 +9,15 @@ import { createLecronServer } from "../server.js";
 
 const LOG = [
   "[2026-12-27T08:00:00Z] starting automation alpha in /tmp/alpha",
-  "[2026-12-27T08:00:01Z] model attempt 1/1: provider/model-a",
-  "[2026-12-27T08:02:00Z] automation alpha DONE with provider/model-a",
+  "[2026-12-27T08:00:01Z] step one",
+  "[2026-12-27T08:02:00Z] automation alpha DONE",
   "",
 ].join("\n");
 
 const FAIL_LOG = [
   "[2026-12-27T09:00:00Z] starting automation beta in /tmp/beta",
-  "[2026-12-27T09:00:01Z] model attempt 1/1: provider/model-a",
-  "[2026-12-27T09:00:30Z] automation beta FAILED on provider/model-a: gateway timeout",
+  "[2026-12-27T09:00:01Z] step one",
+  "[2026-12-27T09:00:30Z] automation beta FAILED: gateway timeout",
   "",
 ].join("\n");
 
@@ -43,20 +43,32 @@ async function waitForHtmxSettle(p: Page, action: () => Promise<unknown>): Promi
   await p.waitForFunction(() => (window as Window & { __htmxSettled?: boolean }).__htmxSettled === true);
 }
 
+const parse = {
+  run_start: "^\\[(?P<start_time>[^\\]]+)\\] starting automation",
+  timestamp: "^\\[(?P<time>[^\\]]+)\\]",
+  fields: [
+    {
+      name: "status",
+      rules: [
+        { match: "\\bDONE\\b", value: "success" },
+        { match: "\\bFAILED\\b", value: "failed" },
+      ],
+    },
+  ],
+};
+
 before(async () => {
   dir = mkdtempSync(join(tmpdir(), "lecron-e2e-"));
   const logs = join(dir, "logs");
-  const prompts = join(dir, "prompts");
   mkdirSync(logs);
-  mkdirSync(prompts);
   writeFileSync(join(logs, "alpha.log"), LOG);
   writeFileSync(join(logs, "beta.log"), FAIL_LOG);
-  writeFileSync(join(prompts, "alpha.txt"), "prompt");
 
   const config = parseConfig({
     server: { refresh: "off" },
     title: "E2E Dashboard",
-    sources: { logs_dir: logs, prompts_dir: prompts, crontab: false, runner_names: [] },
+    sources: { logs_dir: logs, crontab: false },
+    parse,
     layout: [
       {
         type: "row",
@@ -100,10 +112,10 @@ before(async () => {
         page_size: 1,
         filters: [
           { field: "status", options: ["success", "failed"] },
-          { field: "automation" },
+          { field: "job" },
         ],
         columns: [
-          { header: "Automation", cell: "{{ row.automation }}" },
+          { header: "Job", cell: "{{ row.job }}" },
           { header: "Status", cell: { type: "pill", value: "{{ row.status }}" } },
           {
             header: "",
@@ -111,7 +123,7 @@ before(async () => {
               type: "button",
               label: "View log",
               action: "log",
-              slug: "{{ row.automation }}",
+              slug: "{{ row.job }}",
               index: "{{ row.run_index }}",
             },
           },
@@ -121,11 +133,11 @@ before(async () => {
         type: "metrics",
         class: "tone-metrics",
         items: [
-          { label: "Runs", value: "{{ summary.runs }}" },
+          { label: "Runs", value: "{{ runs | count }}" },
           {
             label: "Failed",
-            value: "{{ summary.failed_24h }}",
-            tone: "{{ summary.failed_24h > 0 ? 'bad' : '' }}",
+            value: "{{ runs | where('status', 'failed') | count }}",
+            tone: "{{ (runs | where('status', 'failed') | count) > 0 ? 'bad' : '' }}",
           },
         ],
       },
@@ -143,8 +155,8 @@ before(async () => {
               {
                 type: "card",
                 class: "job-card",
-                title: "{{ job.slug }}",
-                items: [{ type: "text", value: "{{ job.has_prompt ? 'Has prompt' : 'No prompt' }}" }],
+                title: "{{ job.job }}",
+                items: [{ type: "text", value: "{{ job.run_count > 0 ? 'Has runs' : 'No runs' }}" }],
               },
             ],
           },
@@ -214,11 +226,18 @@ test("metrics, loops and conditions render their content", async () => {
     .evaluate((el) => getComputedStyle(el).color);
   assert.equal(color, "rgb(166, 27, 27)");
 
+  await page.locator(".has-failures").getByText("Failures present").waitFor();
+
+  const sectionLink = page.locator('a.section-link[href="/section/jobs-live"]');
+  await sectionLink.getByText("Jobs").waitFor();
+  await sectionLink.locator("svg.section-link-arrow").waitFor();
+  await sectionLink.click();
+  await page.waitForURL("**/section/jobs-live");
+
   const cards = page.locator(".job-card");
   assert.equal(await cards.count(), 2);
   await cards.getByText("alpha").waitFor();
-  await cards.getByText("Has prompt").waitFor();
-  await page.locator(".has-failures").getByText("Failures present").waitFor();
+  assert.equal(await cards.getByText("Has runs").count(), 2);
 });
 
 test("expand details open and close on click", async () => {
@@ -240,7 +259,7 @@ test("table paging and filters work through HTMX", async () => {
   const pager = page.locator(".pager");
   const rows = page.locator(".el-table tbody");
   const status = page.locator('select[name$=".status"]');
-  const automation = page.locator('select[name$=".automation"]');
+  const job = page.locator('select[name$=".job"]');
 
   assert.ok((await pager.textContent())?.includes("Page 1 of 2"));
   assert.equal(await page.getByRole("button", { name: "Previous" }).isDisabled(), true);
@@ -253,7 +272,7 @@ test("table paging and filters work through HTMX", async () => {
   await rows.getByText("beta").waitFor();
   assert.equal(await rows.getByText("alpha").count(), 0);
 
-  await waitForHtmxSettle(page, () => automation.selectOption("alpha"));
+  await waitForHtmxSettle(page, () => job.selectOption("alpha"));
   await pager.getByText("No rows to show").waitFor();
   await rows.getByText("No rows to show.").waitFor();
 
@@ -279,26 +298,22 @@ test("log button opens and closes the dialog with the run log", async () => {
   await page.waitForFunction(() => !(document.getElementById("log-dialog") as HTMLDialogElement).open);
 });
 
-test("sections refresh and keep their open state", async () => {
+test("section links route to section pages and section content refreshes", async () => {
   const refreshConfig = parseConfig({
     server: { refresh: "100ms" },
-    sources: {
-      logs_dir: join(dir, "logs"),
-      prompts_dir: join(dir, "prompts"),
-      crontab: false,
-      runner_names: [],
-    },
+    sources: { logs_dir: join(dir, "logs"), crontab: false },
+    parse,
     layout: [
       {
         type: "section",
         id: "live-section",
         title: "Live",
-        items: [{ type: "text", class: "live-runs", value: "{{ summary.runs }}" }],
+        items: [{ type: "text", class: "live-runs", value: "{{ runs | count }}" }],
       },
       {
         type: "row",
         id: "live-row",
-        items: [{ type: "text", class: "live-row-value", value: "{{ summary.automations }}" }],
+        items: [{ type: "text", class: "live-row-value", value: "{{ jobs | count }}" }],
       },
     ],
   });
@@ -308,28 +323,29 @@ test("sections refresh and keep their open state", async () => {
   if (!address || typeof address === "string") throw new Error("Server has no address");
   const refreshPage = await browser.newPage();
   try {
+    await refreshPage.goto(`http://127.0.0.1:${address.port}`);
+    const link = refreshPage.locator('a.section-link[href="/section/live-section"]');
+    await link.getByText("Live").waitFor();
+    const dir = await link.evaluate((el) => getComputedStyle(el).flexDirection);
+    assert.equal(dir, "row");
+    const arrow = link.locator("svg.section-link-arrow");
+    await arrow.waitFor();
+    const box = await link.boundingBox();
+    const titleBox = await link.locator(".section-link-title").boundingBox();
+    const arrowBox = await arrow.boundingBox();
+    assert.ok(box && titleBox && arrowBox);
+    assert.ok(titleBox!.x < arrowBox!.x);
+    await refreshPage.locator(".live-row-value").getByText("2").waitFor();
+
     const sectionUpdate = refreshPage.waitForRequest((req) =>
       req.url().includes("/partial/live-section")
     );
-    const rowUpdate = refreshPage.waitForRequest((req) =>
-      req.url().includes("/partial/live-row")
-    );
-    await refreshPage.goto(`http://127.0.0.1:${address.port}`);
+    await link.click();
+    await refreshPage.waitForURL("**/section/live-section");
     await sectionUpdate;
-    await rowUpdate;
-
-    const details = refreshPage.locator("details.section");
-    assert.equal(await details.evaluate((el) => (el as HTMLDetailsElement).open), true);
     await refreshPage.locator(".live-runs").getByText("2").waitFor();
-    await refreshPage.locator(".live-row-value").getByText("2").waitFor();
-
-    const closedUpdate = refreshPage.waitForRequest((req) =>
-      req.url().includes("/partial/live-section")
-    );
-    await details.locator("summary").click();
-    await closedUpdate;
-    assert.equal(await details.evaluate((el) => (el as HTMLDetailsElement).open), false);
-    assert.equal(await refreshPage.locator(".live-runs").count(), 1);
+    await refreshPage.locator(".section-page-title").getByText("Live").waitFor();
+    await refreshPage.getByRole("link", { name: "← Back" }).waitFor();
   } finally {
     await refreshPage.close();
     await new Promise<void>((resolve) => refreshServer.close(() => resolve()));

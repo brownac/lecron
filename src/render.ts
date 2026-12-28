@@ -149,32 +149,63 @@ function renderChildren(
     .join("");
 }
 
+const SECTION_ARROW_SVG = `<svg class="section-link-arrow" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+
 function renderSection(
   el: SectionElement,
   bindings: Record<string, unknown>,
-  nodePath: number[],
-  loopPath: number[],
+  _nodePath: number[],
+  _loopPath: number[],
   st: RenderState,
-  refresh: RefreshInfo | null
+  _refresh: RefreshInfo | null
 ): string {
   const ctx: EvalContext = { bindings, now: st.now };
   if (el.when !== undefined && !readBool(el.when, ctx)) return "";
-  const children = renderChildren(el.items, bindings, nodePath, loopPath, st);
-  let body = `<div class="section-body">${children}</div>`;
-  if (refresh) {
-    if (refresh.refreshMs > 0) {
-      const attrs = refreshAttrs(refresh.id, nodePath, st.formIds, refresh.refreshMs);
-      body = `<div class="section-body" id="body-${esc(refresh.id)}"${attrs}>${children}</div>`;
-    } else {
-      body = `<div class="section-body" id="body-${esc(refresh.id)}">${children}</div>`;
-    }
-  }
   const title = el.title !== undefined ? renderText(el.title, ctx) : "";
-  const cls = classAttr(el.className, ctx, "section");
-  if (title) {
-    return `<details${cls}${el.collapsed ? "" : " open"}><summary><h2>${esc(title)}</h2></summary>${body}</details>`;
+  const cls = classAttr(el.className, ctx, "section-link");
+  if (title && el.id) {
+    return `<a${cls} href="/section/${encodeURIComponent(el.id)}"><span class="section-link-title">${esc(title)}</span>${SECTION_ARROW_SVG}</a>`;
   }
-  return `<div${classAttr(el.className, ctx, "section-plain")}>${body}</div>`;
+  if (title) return `<div${cls}><span class="section-link-title">${esc(title)}</span></div>`;
+  return "";
+}
+
+export function renderSectionPage(
+  config: LecronConfig,
+  status: Status,
+  id: string,
+  now: Date = new Date()
+): string | null {
+  const index = config.layout.findIndex((el) => el.id === id);
+  if (index < 0) return null;
+  const top = config.layout[index];
+  const resolvedTop = resolveComponents(top, rootBindings(status), config, now);
+  if (resolvedTop.element.type !== "section") return null;
+  const el = resolvedTop.element as SectionElement;
+  const bindings = resolvedTop.bindings;
+  const ctx: EvalContext = { bindings, now };
+  if (el.when !== undefined && !readBool(el.when, ctx)) return null;
+
+  const st: RenderState = { config, status, now, search: new URLSearchParams(), formIds: [] };
+  const nodePath = [index];
+  const children = renderChildren(el.items, bindings, nodePath, [], st);
+  let body = `<div class="section-body">${children}</div>`;
+  if (config.server.refreshMs > 0) {
+    const attrs = refreshAttrs(id, nodePath, st.formIds, config.server.refreshMs);
+    body = `<div class="section-body" id="body-${esc(id)}"${attrs}>${children}</div>`;
+  } else {
+    body = `<div class="section-body" id="body-${esc(id)}">${children}</div>`;
+  }
+  const title = el.title !== undefined ? renderText(el.title, ctx) : id;
+  return eta.render("page", {
+    title: config.title,
+    subtitle: title,
+    refreshMs: config.server.refreshMs,
+    updatedText: `Updated ${fmtClock(now)}`,
+    css: config.css,
+    assetVersion: ASSET_VERSION,
+    layoutHtml: `<div class="cell span-12"><div class="section-page-head"><a class="button" href="/">&larr; Back</a><h2 class="section-page-title">${esc(title)}</h2></div>${body}</div>`,
+  });
 }
 
 function flexStyle(gap?: number, direction?: string, align?: string, justify?: string): string {

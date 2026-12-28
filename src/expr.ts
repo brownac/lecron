@@ -279,41 +279,40 @@ class Parser {
 
   private parsePrimary(): Node {
     const token = this.next();
+    let node: Node;
     if (token.kind === "number") {
-      return { type: "literal", value: Number(token.value) };
-    }
-    if (token.kind === "string") {
-      return { type: "literal", value: token.value };
-    }
-    if (token.kind === "ident") {
+      node = { type: "literal", value: Number(token.value) };
+    } else if (token.kind === "string") {
+      node = { type: "literal", value: token.value };
+    } else if (token.kind === "ident") {
       if (token.value === "true") return { type: "literal", value: true };
       if (token.value === "false") return { type: "literal", value: false };
       if (token.value === "null") return { type: "literal", value: null };
-      let node: Node = { type: "ident", name: token.value };
-      while (true) {
-        if (this.matchOp(".")) {
-          const key = this.next();
-          if (key.kind === "ident") {
-            node = { type: "member", object: node, key: { type: "literal", value: key.value } };
-          } else if (key.kind === "number" && /^\d+$/.test(key.value)) {
-            node = { type: "member", object: node, key: { type: "literal", value: Number(key.value) } };
-          } else {
-            throw new ExpressionError(`Expected property name at position ${key.pos}`);
-          }
-        } else if (this.matchOp("[")) {
-          const key = this.parseExpression();
-          this.expectOp("]");
-          node = { type: "member", object: node, key };
-        } else break;
-      }
-      return node;
-    }
-    if (token.kind === "op" && token.value === "(") {
-      const node = this.parseExpression();
+      node = { type: "ident", name: token.value };
+    } else if (token.kind === "op" && token.value === "(") {
+      node = this.parseExpression();
       this.expectOp(")");
-      return node;
+    } else {
+      throw new ExpressionError(`Unexpected token "${token.value || "end of expression"}" at position ${token.pos}`);
     }
-    throw new ExpressionError(`Unexpected token "${token.value || "end of expression"}" at position ${token.pos}`);
+
+    while (true) {
+      if (this.matchOp(".")) {
+        const key = this.next();
+        if (key.kind === "ident") {
+          node = { type: "member", object: node, key: { type: "literal", value: key.value } };
+        } else if (key.kind === "number" && /^\d+$/.test(key.value)) {
+          node = { type: "member", object: node, key: { type: "literal", value: Number(key.value) } };
+        } else {
+          throw new ExpressionError(`Expected property name at position ${key.pos}`);
+        }
+      } else if (this.matchOp("[")) {
+        const key = this.parseExpression();
+        this.expectOp("]");
+        node = { type: "member", object: node, key };
+      } else break;
+    }
+    return node;
   }
 }
 

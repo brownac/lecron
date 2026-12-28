@@ -1,13 +1,15 @@
 import { readFileSync, readdirSync } from "node:fs";
 
-export function isRunnerActive(slug: string, runnerNames: string[]): boolean {
+export function isJobActive(job: string, activeMatch: string[]): boolean {
+  if (activeMatch.length === 0) return false;
   let entries: string[];
   try {
     entries = readdirSync("/proc");
   } catch {
     return false;
   }
-  const names = runnerNames.map((name) => name.trim()).filter(Boolean);
+  const needles = activeMatch.map((name) => name.trim()).filter(Boolean);
+  if (needles.length === 0) return false;
   for (const entry of entries) {
     if (!/^\d+$/.test(entry)) continue;
     let raw: Buffer;
@@ -21,12 +23,8 @@ export function isRunnerActive(slug: string, runnerNames: string[]): boolean {
       .toString("utf8")
       .split("\0")
       .filter((part) => part.length > 0);
-    if (args.length === 0 || !args.includes(slug)) continue;
-    if (names.length === 0) {
-      if (args.some((part) => part.includes("automation-runner"))) return true;
-      continue;
-    }
-    if (names.some((name) => args.some((part) => part.includes(name)))) return true;
+    if (args.length === 0 || !args.includes(job)) continue;
+    if (needles.some((name) => args.some((part) => part.includes(name)))) return true;
   }
   return false;
 }

@@ -13,11 +13,34 @@ export interface ServerConfig {
 
 export interface SourcesConfig {
   logsDir: string;
-  promptsDir: string;
   crontab: boolean;
-  runnerNames: string[];
-  usageDb: string | null;
-  usageTable: string;
+  cronMatch: string | null;
+  activeMatch: string[];
+}
+
+export type ParseMode = "last" | "first" | "all" | "count";
+
+export interface ParseRule {
+  match: string;
+  value?: unknown;
+  group?: string;
+  mode?: ParseMode;
+  trim?: string | boolean;
+  limit?: number;
+}
+
+export interface ParseField {
+  name: string;
+  rules: ParseRule[];
+  default?: unknown;
+}
+
+export interface ParseConfig {
+  runStart: string | null;
+  timestamp: string;
+  runningStatus: string;
+  fallbackStatus: string;
+  fields: ParseField[];
 }
 
 export interface ElementBase {
@@ -31,7 +54,6 @@ export interface ElementBase {
 export interface SectionElement extends ElementBase {
   type: "section";
   title?: unknown;
-  collapsed: boolean;
   items: UiElement[];
 }
 
@@ -185,6 +207,7 @@ export interface LecronConfig {
   subtitle: string;
   css: string;
   sources: SourcesConfig;
+  parse: ParseConfig;
   components: Record<string, UiElement>;
   layout: UiElement[];
 }
@@ -502,17 +525,11 @@ function parseLayout(
 
     switch (type) {
       case "section": {
-        checkKeys(obj, [...COMMON_KEYS, "title", "collapsed", "items"], where, type);
-        const collapsed = obj.collapsed === undefined ? false : obj.collapsed;
-        if (typeof collapsed !== "boolean") fail(`${where}.collapsed: must be true or false`);
-        if (collapsed && obj.title === undefined) {
-          fail(`${where}: a collapsed section needs a "title"`);
-        }
+        checkKeys(obj, [...COMMON_KEYS, "title", "items"], where, type);
         return {
           ...base,
           type: "section",
           title: parseTextSpec(obj.title, `${where}.title`, "title"),
-          collapsed: collapsed as boolean,
           items: parseItems(obj.items, where),
         };
       }
@@ -840,6 +857,36 @@ function parseLayout(
   return { layout, components };
 }
 
+
+const ParseRuleSchema = z.object({
+  match: z.string().min(1),
+  value: z.unknown().optional(),
+  group: z.string().min(1).optional(),
+  mode: z.enum(["last", "first", "all", "count"]).optional(),
+  trim: z.union([z.boolean(), z.string()]).optional(),
+  limit: z.number().int().min(0).max(5000).optional(),
+}).strict();
+
+const ParseFieldSchema = z.object({
+  name: z.string().min(1).regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "field name must be a plain identifier"),
+  match: z.string().min(1).optional(),
+  value: z.unknown().optional(),
+  group: z.string().min(1).optional(),
+  mode: z.enum(["last", "first", "all", "count"]).optional(),
+  trim: z.union([z.boolean(), z.string()]).optional(),
+  limit: z.number().int().min(0).max(5000).optional(),
+  default: z.unknown().optional(),
+  rules: z.array(ParseRuleSchema).optional(),
+}).strict();
+
+const ParseSchema = z.object({
+  run_start: z.string().min(1).nullable().default(null),
+  timestamp: z.string().min(1).default("^\\[(?P<time>\\d{4}-\\d{2}-\\d{2}T[^\\]]+Z)\\]"),
+  running_status: z.string().default("running"),
+  fallback_status: z.string().default("incomplete"),
+  fields: z.array(ParseFieldSchema).default([]),
+}).strict();
+
 const ConfigSchema = z
   .object({
     server: z
@@ -850,21 +897,17 @@ const ConfigSchema = z
       })
       .strict(),
     title: z.string().default("Cron Dashboard"),
-    subtitle: z.string().default("Cron run history, errors and logs"),
+    subtitle: z.string().default("Cron run history and logs"),
     css: z.string().default(""),
     sources: z
       .object({
         logs_dir: z.string().min(1).default("~/.local/share/lecron/logs"),
-        prompts_dir: z.string().min(1).default("~/.local/share/lecron/prompts"),
         crontab: z.boolean().default(true),
-        runner_names: z.array(z.string().min(1)).default(["automation-runner"]),
-        usage_db: z.string().nullable().default(null),
-        usage_table: z
-          .string()
-          .regex(/^[A-Za-z_][A-Za-z0-9_]*$/, "usage_table must be a plain identifier")
-          .default("session_v2"),
+        cron_match: z.string().min(1).nullable().default(null),
+        active_match: z.array(z.string().min(1)).default([]),
       })
       .strict(),
+    parse: ParseSchema.optional(),
     components: z.record(z.string(), z.unknown()).default({}),
     layout: z.array(z.unknown()).optional(),
   })
@@ -876,40 +919,31 @@ export const DEFAULT_LAYOUT: unknown[] = [
     id: "summary",
     span: 12,
     items: [
-      { label: "Automations", value: "{{ summary.automations }}" },
-      { label: "Total runs", value: "{{ summary.runs }}" },
+      { label: "Jobs", value: "{{ jobs | count }}" },
+      { label: "Total runs", value: "{{ runs | count }}" },
       {
         label: "Failed (24h)",
-        value: "{{ summary.failed_24h }}",
-        tone: "{{ summary.failed_24h > 0 ? 'bad' : '' }}",
+        value: "{{ runs | recent('start_time', 24) | where('status', 'failed') | count }}",
+        tone: "{{ (runs | recent('start_time', 24) | where('status', 'failed') | count) > 0 ? 'bad' : '' }}",
       },
-      {
-        label: "Error lines (24h)",
-        value: "{{ summary.errors_24h }}",
-        tone: "{{ summary.errors_24h > 0 ? 'bad' : '' }}",
-      },
-      { label: "Running now", value: "{{ summary.running }}" },
-      { label: "Models used", value: "{{ summary.models_used }}" },
-      { label: "Model attempts (24h)", value: "{{ summary.attempts_24h }}" },
-      { label: "Tokens (24h)", value: "{{ summary.tokens_24h | compact }}" },
+      { label: "Running now", value: "{{ runs | where('status', 'running') | count }}" },
+      { label: "Last run", value: "{{ (runs | first).start_time | time }}" },
     ],
   },
   {
     type: "section",
     id: "jobs",
-    title: "Automations",
-    span: 6,
-    collapsed: true,
+    title: "Jobs",
     items: [
       {
         type: "each",
         over: "{{ jobs }}",
         as: "job",
-        empty: "No cron jobs found.",
+        empty: "No jobs found.",
         items: [
           {
             type: "card",
-            title: "{{ job.slug }}",
+            title: "{{ job.job }}",
             items: [
               {
                 type: "row",
@@ -941,13 +975,6 @@ export const DEFAULT_LAYOUT: unknown[] = [
                 ],
               },
               {
-                type: "row",
-                items: [
-                  { type: "text", value: "Model", class: "muted" },
-                  { type: "text", value: "{{ job.last_run.model | default('—') }}" },
-                ],
-              },
-              {
                 type: "if",
                 when: "{{ job.last_run }}",
                 items: [
@@ -955,87 +982,8 @@ export const DEFAULT_LAYOUT: unknown[] = [
                     type: "button",
                     label: "View latest log",
                     action: "log",
-                    slug: "{{ job.slug }}",
+                    slug: "{{ job.job }}",
                     index: "{{ job.last_run.run_index }}",
-                  },
-                ],
-              },
-            ],
-          },
-        ],
-      },
-    ],
-  },
-  {
-    type: "section",
-    id: "models",
-    title: "Model usage and limits",
-    collapsed: true,
-    items: [
-      {
-        type: "text",
-        tag: "p",
-        class: "sub note",
-        value: "{{ limit_info.free_models }} {{ limit_info.reset_time }} {{ limit_info.observed }}",
-      },
-      {
-        type: "table",
-        id: "models-table",
-        rows: "{{ models }}",
-        page_size: 100,
-        empty: "No model usage recorded yet.",
-        columns: [
-          { header: "Model", cell: { type: "text", value: "{{ row.model }}", tag: "code" } },
-          {
-            header: "Status",
-            cell: {
-              type: "pill",
-              value: "{{ row.limited ? 'limited' : 'available' }}",
-              label: "{{ row.limited ? 'Limited' : 'Available' }}",
-              class: "{{ row.limited ? 'status-failed' : 'status-success' }}",
-            },
-          },
-          {
-            header: "Limit resets",
-            cell: "{{ row.limited ? row.resets_at | relative : 'Daily 00:00 UTC' }}",
-          },
-          { header: "Attempts", cell: "{{ row.attempts }}" },
-          { header: "Attempts today", cell: "{{ row.attempts_today }}" },
-          { header: "Usage limits", cell: "{{ row.usage_limits }}" },
-          { header: "Failures", cell: "{{ row.failures }}" },
-          { header: "Tokens in", cell: "{{ row.tokens_input | compact }}" },
-          { header: "Tokens out", cell: "{{ row.tokens_output | compact }}" },
-          { header: "Total tokens", cell: "{{ row.tokens_total | compact }}" },
-          { header: "Last used", cell: "{{ row.last_used | time }}" },
-        ],
-      },
-    ],
-  },
-  {
-    type: "section",
-    id: "errors",
-    title: "Recent errors",
-    collapsed: true,
-    items: [
-      {
-        type: "each",
-        over: "{{ recent_errors | limit(15) }}",
-        as: "error",
-        empty: "No errors recorded.",
-        items: [
-          {
-            type: "card",
-            items: [
-              {
-                type: "row",
-                items: [
-                  { type: "text", value: "{{ error.time | time }}", class: "muted" },
-                  {
-                    type: "stack",
-                    items: [
-                      { type: "text", value: "{{ error.automation }} run #{{ error.run_index }}", tag: "strong" },
-                      { type: "text", value: "{{ error.message }}", class: "error-message" },
-                    ],
                   },
                 ],
               },
@@ -1049,7 +997,6 @@ export const DEFAULT_LAYOUT: unknown[] = [
     type: "section",
     id: "runs",
     title: "Runs",
-    collapsed: true,
     items: [
       {
         type: "table",
@@ -1058,55 +1005,97 @@ export const DEFAULT_LAYOUT: unknown[] = [
         sort: "start_time desc",
         page_size: 25,
         filters: [
-          { field: "automation", label: "All automations" },
-          { field: "status", label: "All statuses", options: ["success", "failed", "running", "incomplete"] },
+          { field: "job", label: "All jobs" },
+          { field: "status", label: "All statuses" },
         ],
         columns: [
+          { header: "Status", cell: { type: "pill", value: "{{ row.status }}" } },
           {
-            header: "Status",
-            cell: { type: "pill", value: "{{ row.status }}" },
-          },
-          {
-            header: "Automation",
+            header: "Job",
             cell: {
               type: "row",
               items: [
-                { type: "text", value: "{{ row.automation }}" },
+                { type: "text", value: "{{ row.job }}" },
                 { type: "text", value: "#{{ row.run_index }}", class: "muted" },
               ],
             },
           },
           { header: "Started", cell: "{{ row.start_time | time }}" },
           { header: "Duration", cell: "{{ row.duration_seconds | duration }}" },
-          { header: "Model", cell: "{{ row.model | default('—') }}" },
-          {
-            header: "Tokens",
-            title: "{{ row.usage ? row.usage.tokens_total : '' }}",
-            cell: "{{ row.usage ? row.usage.tokens_total | compact : '—' }}",
-          },
-          {
-            header: "Details",
-            cell: {
-              type: "expand",
-              summary:
-                "{{ row.status == 'failed' ? row.error_summary | default('Failed') : row.status == 'running' ? 'In progress' : row.status == 'incomplete' ? 'No final status line in log' : row.models_tried | count > 1 ? 'Switched models: ' + (row.models_tried | join(', ')) : '' }}",
-            },
-          },
           {
             header: "",
-            cell: {
-              type: "button",
-              label: "View log",
-              action: "log",
-              slug: "{{ row.automation }}",
-              index: "{{ row.run_index }}",
-            },
+            cell: { type: "button", label: "View log", action: "log", slug: "{{ row.job }}", index: "{{ row.run_index }}" },
           },
         ],
       },
     ],
   },
 ];
+
+function normalizeRegexSource(source: string): string {
+  return source.replace(/\(\?P<([A-Za-z_][A-Za-z0-9_]*)>/g, "(?<$1>");
+}
+
+function compileRegex(source: string, where: string): RegExp {
+  try {
+    return new RegExp(normalizeRegexSource(source));
+  } catch (error) {
+    throw new ConfigError(`${where}: invalid regex: ${(error as Error).message}`);
+  }
+}
+
+function normalizeParseField(raw: z.infer<typeof ParseFieldSchema>, index: number, sourcePath: string): ParseField {
+  const where = `${sourcePath}: parse.fields[${index}]`;
+  const rules: ParseRule[] = [];
+  if (raw.rules) {
+    for (const [i, rule] of raw.rules.entries()) {
+      compileRegex(rule.match, `${where}.rules[${i}].match`);
+      rules.push({
+        match: rule.match,
+        value: rule.value,
+        group: rule.group,
+        mode: rule.mode,
+        trim: rule.trim,
+        limit: rule.limit,
+      });
+    }
+  }
+  if (raw.match) {
+    compileRegex(raw.match, `${where}.match`);
+    rules.push({
+      match: raw.match,
+      value: raw.value,
+      group: raw.group,
+      mode: raw.mode,
+      trim: raw.trim,
+      limit: raw.limit,
+    });
+  }
+  if (rules.length === 0 && raw.default === undefined) {
+    throw new ConfigError(`${where}: field needs a "match", "rules", or "default"`);
+  }
+  return { name: raw.name, rules, default: raw.default };
+}
+
+function parseParseConfig(raw: z.infer<typeof ParseSchema>, sourcePath: string): ParseConfig {
+  if (raw.run_start) compileRegex(raw.run_start, `${sourcePath}: parse.run_start`);
+  compileRegex(raw.timestamp, `${sourcePath}: parse.timestamp`);
+  const seen = new Set<string>();
+  const fields = raw.fields.map((field, index) => {
+    if (seen.has(field.name)) {
+      throw new ConfigError(`${sourcePath}: parse.fields[${index}]: duplicate field name "${field.name}"`);
+    }
+    seen.add(field.name);
+    return normalizeParseField(field, index, sourcePath);
+  });
+  return {
+    runStart: raw.run_start,
+    timestamp: raw.timestamp,
+    runningStatus: raw.running_status,
+    fallbackStatus: raw.fallback_status,
+    fields,
+  };
+}
 
 export function parseConfig(raw: unknown, sourcePath = "config"): LecronConfig {
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
@@ -1117,6 +1106,7 @@ export function parseConfig(raw: unknown, sourcePath = "config"): LecronConfig {
     ...input,
     server: { ...((input.server as Record<string, unknown> | undefined) ?? {}) },
     sources: { ...((input.sources as Record<string, unknown> | undefined) ?? {}) },
+    parse: { ...((input.parse as Record<string, unknown> | undefined) ?? {}) },
   };
 
   let parsed;
@@ -1135,6 +1125,7 @@ export function parseConfig(raw: unknown, sourcePath = "config"): LecronConfig {
 
   const rawLayout = parsed.layout ?? DEFAULT_LAYOUT;
   const { layout, components } = parseLayout(rawLayout, parsed.components, sourcePath);
+  const parse = parseParseConfig(parsed.parse ?? ParseSchema.parse({}), sourcePath);
 
   return {
     server: {
@@ -1147,12 +1138,11 @@ export function parseConfig(raw: unknown, sourcePath = "config"): LecronConfig {
     css: parsed.css,
     sources: {
       logsDir: expandPath(parsed.sources.logs_dir),
-      promptsDir: expandPath(parsed.sources.prompts_dir),
       crontab: parsed.sources.crontab,
-      runnerNames: parsed.sources.runner_names,
-      usageDb: parsed.sources.usage_db ? expandPath(parsed.sources.usage_db) : null,
-      usageTable: parsed.sources.usage_table,
+      cronMatch: parsed.sources.cron_match,
+      activeMatch: parsed.sources.active_match,
     },
+    parse,
     components,
     layout,
   };
@@ -1188,93 +1178,97 @@ export function discoverConfigPath(cwd = process.cwd()): string | null {
   return null;
 }
 
+export function resolveConfigPath(argPath?: string): string {
+  if (argPath) return resolve(argPath);
+  const discovered = discoverConfigPath();
+  if (discovered) return discovered;
+  throw new ConfigError(
+    "No config file found. Pass a path, or create ./lecron.yaml (see --init)."
+  );
+}
+
 export function defaultConfig(): LecronConfig {
   return parseConfig({}, "default config");
 }
 
 export const INIT_TEMPLATE = `# lecron dashboard configuration
-# Everything below "layout" is composed from plain elements:
+# The page is composed from generic elements:
 #   containers: grid, row, stack, card, section, each, if, component
 #   content:    metrics, table, text, pill, button, expand
-# Strings support {{ expressions }} with data fields and filters,
-# for example: {{ summary.runs }}, {{ runs | where('status', 'failed') | count }},
-# {{ row.start_time | time }}, {{ value | default('—') }}.
+# Strings support {{ expressions }} with filters.
 
 server:
   host: 127.0.0.1
   port: 8787
-  # Widget refresh time: 15s, 1m, 500ms or off
-  refresh: 15s
+  refresh: 15s   # 15s, 1m, 500ms, or off
 
 title: Cron Dashboard
-subtitle: Cron run history, errors and logs
+subtitle: Cron run history and logs
 
 # Optional extra CSS for the page.
 # css: |
-#   .error-message { color: #a61b1b; }
+#   .my-class { color: #333; }
 
 sources:
-  # Directory with one <job>.log file per cron job
+  # Directory with one <job>.log file per cron job.
   logs_dir: ~/.local/share/lecron/logs
-  # Optional directory with <job>.txt prompt files
-  prompts_dir: ~/.local/share/lecron/prompts
   crontab: true
-  # Scanned in /proc to mark a run as active. Use your runner command name.
-  runner_names:
-    - automation-runner
-  # Optional SQLite file with session token usage. Leave commented to disable.
-  # usage_db: ~/.local/share/lecron/usage.db
-  usage_table: session_v2
+  # Regex applied to crontab command lines. Named capture "job" selects the job name.
+  # cron_match: "(?P<job>[A-Za-z0-9_.-]+)\\s*$"
+  # Mark a job active when /proc cmdline contains the job name and any of these strings.
+  # active_match: ["automation-runner"]
 
-# Optional reusable components. Use them with { type: component, name: ... }.
-# components:
-#   job-card:
-#     type: card
-#     title: "{{ job.slug }}"
-#     items:
-#       - type: text
-#         value: "{{ job.schedule }}"
+# How to parse log files into runs. All fields are optional and generic.
+parse:
+  # Regex that starts a new run. Named captures become run fields (e.g. start_time).
+  run_start: "^\\\\[(?P<start_time>\\\\d{4}-\\\\d{2}-\\\\d{2}T[^\\\\]]+Z)\\\\]"
+  # Regex used to find a timestamp in a line (named capture "time"), used for end_time.
+  timestamp: "^\\\\[(?P<time>\\\\d{4}-\\\\d{2}-\\\\d{2}T[^\\\\]]+Z)\\\\]"
+  running_status: running
+  fallback_status: incomplete
+  # Extract fields from run lines. Each field can have one match or a list of rules.
+  # fields:
+  #   - name: status
+  #     rules:
+  #       - match: "\\\\bDONE\\\\b"
+  #         value: success
+  #       - match: "\\\\bFAILED\\\\b"
+  #         value: failed
+  #   - name: message
+  #     match: "FAILED(?P<value>.*)"
+  #     trim: ": "
 
-# Data available to expressions: summary, jobs, runs, models,
-# recent_errors, limit_info, generated_at. Loop variables come from
-# "each" (as: name) and table cells ("row" by default).
+# Data available in expressions: jobs, runs, generated_at.
+# jobs[].last_run is the most recent run object (or null).
+# runs[] contains every parsed run, newest first.
 layout:
   - type: metrics
     id: summary
     span: 12
     items:
-      - label: Automations
-        value: "{{ summary.automations }}"
+      - label: Jobs
+        value: "{{ jobs | count }}"
       - label: Total runs
-        value: "{{ summary.runs }}"
+        value: "{{ runs | count }}"
       - label: Failed (24h)
-        value: "{{ summary.failed_24h }}"
-        tone: "{{ summary.failed_24h > 0 ? 'bad' : '' }}"
-      - label: Error lines (24h)
-        value: "{{ summary.errors_24h }}"
-        tone: "{{ summary.errors_24h > 0 ? 'bad' : '' }}"
+        value: "{{ runs | recent('start_time', 24) | where('status', 'failed') | count }}"
+        tone: "{{ (runs | recent('start_time', 24) | where('status', 'failed') | count) > 0 ? 'bad' : '' }}"
       - label: Running now
-        value: "{{ summary.running }}"
-      - label: Models used
-        value: "{{ summary.models_used }}"
-      - label: Model attempts (24h)
-        value: "{{ summary.attempts_24h }}"
-      - label: Tokens (24h)
-        value: "{{ summary.tokens_24h | compact }}"
+        value: "{{ runs | where('status', 'running') | count }}"
+      - label: Last run
+        value: "{{ (runs | first).start_time | time }}"
 
   - type: section
     id: jobs
-    title: Automations
-    span: 6
-    collapsed: true
+    title: Jobs
     items:
       - type: each
         over: "{{ jobs }}"
         as: job
-        empty: No cron jobs found.
+        empty: No jobs found.
         items:
           - type: card
-            title: "{{ job.slug }}"
+            title: "{{ job.job }}"
             items:
               - type: row
                 items:
@@ -1307,86 +1301,18 @@ layout:
                       - type: text
                         value: No runs yet
                         class: muted
-              - type: row
+              - type: if
+                when: "{{ job.last_run }}"
                 items:
-                  - type: text
-                    value: Model
-                    class: muted
-                  - type: text
-                    value: "{{ job.last_run.model | default('—') }}"
-
-  - type: section
-    id: errors
-    title: Recent errors
-    span: 6
-    collapsed: true
-    items:
-      - type: each
-        over: "{{ recent_errors | limit(10) }}"
-        as: error
-        empty: No errors recorded.
-        items:
-          - type: card
-            items:
-              - type: text
-                value: "{{ error.automation }} run #{{ error.run_index }}"
-                tag: strong
-              - type: text
-                value: "{{ error.time | time }}"
-                class: muted
-              - type: text
-                value: "{{ error.message }}"
-                class: error-message
-
-  - type: section
-    id: models
-    title: Model usage and limits
-    collapsed: true
-    items:
-      - type: text
-        tag: p
-        class: sub note
-        value: "{{ limit_info.free_models }} {{ limit_info.reset_time }} {{ limit_info.observed }}"
-      - type: table
-        id: models-table
-        rows: "{{ models }}"
-        page_size: 100
-        empty: No model usage recorded yet.
-        columns:
-          - header: Model
-            cell:
-              type: text
-              value: "{{ row.model }}"
-              tag: code
-          - header: Status
-            cell:
-              type: pill
-              value: "{{ row.limited ? 'limited' : 'available' }}"
-              label: "{{ row.limited ? 'Limited' : 'Available' }}"
-              class: "{{ row.limited ? 'status-failed' : 'status-success' }}"
-          - header: Limit resets
-            cell: "{{ row.limited ? row.resets_at | relative : 'Daily 00:00 UTC' }}"
-          - header: Attempts
-            cell: "{{ row.attempts }}"
-          - header: Attempts today
-            cell: "{{ row.attempts_today }}"
-          - header: Usage limits
-            cell: "{{ row.usage_limits }}"
-          - header: Failures
-            cell: "{{ row.failures }}"
-          - header: Tokens in
-            cell: "{{ row.tokens_input | compact }}"
-          - header: Tokens out
-            cell: "{{ row.tokens_output | compact }}"
-          - header: Total tokens
-            cell: "{{ row.tokens_total | compact }}"
-          - header: Last used
-            cell: "{{ row.last_used | time }}"
+                  - type: button
+                    label: View latest log
+                    action: log
+                    slug: "{{ job.job }}"
+                    index: "{{ job.last_run.run_index }}"
 
   - type: section
     id: runs
     title: Runs
-    collapsed: true
     items:
       - type: table
         id: runs-table
@@ -1394,44 +1320,26 @@ layout:
         sort: start_time desc
         page_size: 25
         filters:
-          - field: automation
-            label: All automations
+          - field: job
+            label: All jobs
           - field: status
             label: All statuses
-            options: [success, failed, running, incomplete]
         columns:
           - header: Status
             cell:
               type: pill
               value: "{{ row.status }}"
-          - header: Automation
-            cell: "{{ row.automation }} #{{ row.run_index }}"
+          - header: Job
+            cell: "{{ row.job }} #{{ row.run_index }}"
           - header: Started
             cell: "{{ row.start_time | time }}"
           - header: Duration
             cell: "{{ row.duration_seconds | duration }}"
-          - header: Model
-            cell: "{{ row.model | default('—') }}"
-          - header: Tokens
-            cell: "{{ row.usage ? row.usage.tokens_total | compact : '—' }}"
-          - header: Details
-            cell:
-              type: expand
-              summary: "{{ row.status == 'failed' ? row.error_summary | default('Failed') : row.status == 'running' ? 'In progress' : row.status == 'incomplete' ? 'No final status line in log' : '' }}"
           - header: ""
             cell:
               type: button
               label: View log
               action: log
-              slug: "{{ row.automation }}"
+              slug: "{{ row.job }}"
               index: "{{ row.run_index }}"
 `;
-
-export function resolveConfigPath(inputPath?: string): string {
-  if (inputPath) return resolve(inputPath);
-  const found = discoverConfigPath();
-  if (found) return found;
-  throw new ConfigError(
-    "No config file found. Pass a YAML file path, or run `lecron-james --init` to create lecron.yaml."
-  );
-}

@@ -2,16 +2,39 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ConfigError, defaultConfig, parseConfig, parseRefreshMs } from "../config.js";
 
-test("default config is built from generic elements", () => {
+test("default config is generic", () => {
   const config = defaultConfig();
   assert.equal(config.server.port, 8787);
   assert.equal(config.sources.logsDir.endsWith("/.local/share/lecron/logs"), true);
-  assert.equal(config.sources.usageDb, null);
-  assert.deepEqual(
-    config.layout.map((w) => w.id),
-    ["summary", "jobs", "models", "errors", "runs"]
-  );
+  assert.equal(config.sources.crontab, true);
+  assert.equal(config.sources.cronMatch, null);
+  assert.deepEqual(config.sources.activeMatch, []);
+  assert.deepEqual(config.layout.map((w) => w.id), ["summary", "jobs", "runs"]);
   assert.equal(config.layout[0].span, 12);
+  assert.equal(config.parse.runStart, null);
+  assert.equal(config.parse.fallbackStatus, "incomplete");
+});
+
+test("parse config accepts field rules and validates regexes", () => {
+  const config = parseConfig({
+    parse: {
+      run_start: "^\\[(?P<start_time>[^\\]]+)\\] START (?P<name>\\S+)",
+      fields: [
+        {
+          name: "status",
+          rules: [
+            { match: "\\bDONE\\b", value: "success" },
+            { match: "\\bFAILED\\b", value: "failed" },
+          ],
+        },
+        { name: "message", match: "FAILED(?P<value>.*)", trim: true },
+      ],
+    },
+  });
+  assert.equal(config.parse.fields.length, 2);
+  assert.equal(config.parse.fields[0].name, "status");
+  assert.equal(config.parse.fields[0].rules.length, 2);
+  assert.equal(config.parse.fields[1].rules[0].group, undefined);
 });
 
 test("layout composes nested elements, tables, filters and components", () => {
@@ -24,8 +47,8 @@ test("layout composes nested elements, tables, filters and components", () => {
     layout: [
       {
         type: "section",
+        id: "custom",
         title: "Custom",
-        collapsed: false,
         items: [
           {
             type: "row",
@@ -43,7 +66,7 @@ test("layout composes nested elements, tables, filters and components", () => {
             filters: [{ field: "status", options: ["success", "failed"] }],
             columns: [
               { header: "Status", cell: { type: "pill", value: "{{ row.status }}" } },
-              { header: "Name", cell: "{{ row.automation }}" },
+              { header: "Name", cell: "{{ row.job }}" },
             ],
           },
         ],
@@ -52,7 +75,7 @@ test("layout composes nested elements, tables, filters and components", () => {
   });
   assert.equal(config.title, "My page");
   assert.equal(config.css, ".x { color: red; }");
-  assert.deepEqual(config.layout.map((w) => w.id), ["section"]);
+  assert.deepEqual(config.layout.map((w) => w.id), ["custom"]);
   const section = config.layout[0];
   assert.equal(section.type, "section");
   if (section.type !== "section") return;
@@ -78,7 +101,7 @@ test("each and if elements keep nested layout", () => {
           {
             type: "if",
             when: "{{ job.last_run }}",
-            items: [{ type: "text", value: "{{ job.slug }}" }],
+            items: [{ type: "text", value: "{{ job.job }}" }],
             otherwise: [{ type: "text", value: "none" }],
           },
         ],
@@ -117,37 +140,25 @@ test("invalid config values fail with a clear error", () => {
     ConfigError
   );
   assert.throws(
-    () =>
-      parseConfig({
-        layout: [{ type: "section", collapsed: true }],
-      }),
-    ConfigError
+    () => parseConfig({ parse: { run_start: "(" } }),
+    /invalid regex/
   );
   assert.throws(
-    () =>
-      parseConfig({
-        layout: [{ type: "component", name: "missing" }],
-      }),
-    ConfigError
+    () => parseConfig({ parse: { fields: [{ name: "x" }] } }),
+    /needs a "match"/
   );
   assert.throws(
-    () =>
-      parseConfig({
-        components: {
-          a: { type: "component", name: "b" },
-          b: { type: "component", name: "a" },
-        },
-        layout: [{ type: "component", name: "a" }],
-      }),
-    ConfigError
+    () => parseConfig({ parse: { fields: [{ name: "x", match: "a" }, { name: "x", match: "b" }] } }),
+    /duplicate field name/
   );
+  assert.throws(() => parseConfig({ sources: { logs_dir: "/tmp/logs", unknown: true } }), ConfigError);
 });
 
-test("refresh values parse to milliseconds", () => {
-  assert.equal(parseRefreshMs("15s"), 15_000);
-  assert.equal(parseRefreshMs("1m"), 60_000);
+test("refresh parsing accepts duration strings and numbers", () => {
+  assert.equal(parseRefreshMs("15s"), 15000);
+  assert.equal(parseRefreshMs("1m"), 60000);
   assert.equal(parseRefreshMs("500ms"), 500);
-  assert.equal(parseRefreshMs(10), 10_000);
   assert.equal(parseRefreshMs("off"), 0);
-  assert.throws(() => parseRefreshMs("soon"), ConfigError);
+  assert.equal(parseRefreshMs(2), 2000);
+  assert.throws(() => parseRefreshMs("banana"), /refresh/);
 });

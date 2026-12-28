@@ -8,7 +8,8 @@ TypeScript and uses HTMX for refresh, table filters, paging and the log viewer.
 It ships as an `npx` command.
 
 The page is fully composable: `layout` is a tree of generic elements, and the
-data is read with `{{ expressions }}`. There are no fixed widget types.
+data is read with `{{ expressions }}`. Log parsing is configured in YAML too, so
+you can display whatever your cron logs contain.
 
 ## Quick start
 
@@ -43,59 +44,110 @@ server:
   refresh: 15s       # 15s, 1m, 500ms, a number of seconds, or off
 
 title: Cron Dashboard
-subtitle: Cron run history, errors and logs
+subtitle: Cron run history and logs
 css: |               # optional extra CSS
   .error-message { color: #a61b1b; }
 
 sources:
   logs_dir: ~/.local/share/lecron/logs
-  prompts_dir: ~/.local/share/lecron/prompts
   crontab: true
-  runner_names: [automation-runner]
-  usage_db: null             # optional SQLite file
-  usage_table: session_v2
+  cron_match: "(?P<job>[A-Za-z0-9_.-]+)\\s*$"   # optional: capture job name from crontab command
+  active_match: ["my-runner"]                     # optional: /proc cmdline match for active jobs
 
-components:                  # optional reusable elements
-  job-card:
-    type: card
-    title: "{{ job.slug }}"
-    items:
-      - type: text
-        value: "{{ job.schedule }}"
+parse:
+  run_start: "^\\[(?P<start_time>[^\\]]+)\\]"    # regex that starts a new run; named captures become fields
+  timestamp: "^\\[(?P<time>[^\\]]+)\\]"          # regex used to find end_time
+  running_status: running
+  fallback_status: incomplete
+  fields:
+    - name: status
+      rules:
+        - match: "\\bDONE\\b"
+          value: success
+        - match: "\\bFAILED\\b"
+          value: failed
+    - name: message
+      match: "FAILED(?P<value>.*)"
+      trim: ": "
 
 layout:
-  - type: component
-    name: job-card
+  - type: metrics
+    items:
+      - label: Runs
+        value: "{{ runs | count }}"
 ```
 
 Paths support a leading `~` and `$NAME` or `${NAME}` environment variables.
-Unknown keys and element types fail validation at startup. Template syntax
-and filter names are also checked at startup.
+Unknown keys and element types fail validation at startup. Template syntax,
+filter names and parse regexes are also checked at startup.
 
 ## Data
 
-Expressions can use these fields from the data sources:
+Expressions can use these fields:
 
-- `summary`: `automations`, `runs`, `failed_24h`, `errors_24h`, `running`,
-  `models_used`, `attempts_24h`, `tokens_24h`
-- `jobs`: each has `slug`, `schedule`, `command`, `run_count`, `last_run`,
-  `has_prompt`, `next_run`
-- `runs`: each has `automation`, `run_index`, `start_time`, `end_time`,
-  `duration_seconds`, `status`, `model`, `models_tried`, `model_attempts`,
-  `sessions`, `usage_limit_models`, `usage_limit_events`, `failed_models`,
-  `usage`, `errors`, `error_summary`, `lines_count`, `log_url`
-- `models`: each has `model`, `attempts`, `successes`, `usage_limits`,
-  `failures`, `tokens_input`, `tokens_output`, `tokens_reasoning`,
-  `tokens_cache_read`, `tokens_cache_write`, `tokens_total`, `cost`,
-  `last_used`, `last_usage_limit_at`, `last_success_at`, `attempts_today`,
-  `tokens_today`, `limited`, `resets_at`, `limit_policy`, `reset_utc`
-- `recent_errors`: each has `automation`, `time`, `message`, `log_url`,
-  `run_index`
-- `limit_info`: `free_models`, `reset_time`, `observed`
-- `generated_at`: timestamp of the snapshot
+- `jobs`: one per discovered log file / cron job. Each has `job`, `schedule`,
+  `command`, `run_count`, `last_run`, `next_run`, `active`.
+- `runs`: parsed run records, newest first. Each always has `job`, `run_index`,
+  `start_time`, `end_time`, `duration_seconds`, `status`, `lines_count`,
+  `log_url`, plus any fields extracted by `parse.fields` / named captures from
+  `parse.run_start`.
+- `generated_at`: timestamp of the snapshot.
+
+There are no built-in model/token/error fields. Anything you want to show comes
+from your `parse` rules and your `layout` expressions. For example:
+
+```yaml
+- label: Failed (24h)
+  value: "{{ runs | recent('start_time', 24) | where('status', 'failed') | count }}"
+```
 
 Loop elements bind a variable (default `item`, table cells bind `row`).
 `each` also binds `loop` with `index`, `number`, `first` and `last`.
+
+## Parsing logs
+
+`parse.run_start` is a regex that marks the beginning of a run inside a log file.
+When it matches, a new run starts; named captures (for example
+`(?P<start_time>...)`) are added to the run record. If no lines match, the whole
+file is treated as one run.
+
+`parse.timestamp` finds timestamps in lines (named capture `time`) and is used to
+set `end_time` when no explicit `end_time` field was extracted.
+
+`parse.fields` extracts fields from run lines. Each field has a `name` and either
+`match` or `rules`:
+
+```yaml
+parse:
+  fields:
+    - name: status
+      rules:
+        - match: "\\bDONE\\b"
+          value: success
+        - match: "\\bFAILED\\b"
+          value: failed
+    - name: duration_ms
+      match: "took (?P<value>\\d+)ms"
+    - name: errors
+      match: "(?P<value>.*ERROR.*)"
+      mode: all
+      limit: 20
+```
+
+Rule options:
+
+| Option | Meaning |
+|---|---|
+| `match` | Regex to test against each line (required per rule) |
+| `value` | Literal value to store when matched (useful for status mapping) |
+| `group` | Capture group to extract when `value` is not set (`value` name, then group 1, then whole match) |
+| `mode` | `last` (default), `first`, `all`, or `count` |
+| `trim` | `true` to trim extracted text |
+| `limit` | Max items for `mode: all` |
+| `default` | Value when nothing matched |
+
+Status defaults: if no `status` field is extracted, a run is `running` when the
+job is active (`running_status`) and `incomplete` otherwise (`fallback_status`).
 
 ## Elements
 
@@ -119,8 +171,9 @@ Common options for every element:
 - **`stack`** — flex column. Options: `gap`, `direction` (`row`, `row-reverse`,
   `column`, `column-reverse`, default `column`), `items`.
 - **`card`** — card surface. Options: `title`, `items`.
-- **`section`** — titled group; shows a native `<details>` when `title` is set.
-  Options: `title`, `collapsed` (requires `title`), `items`.
+- **`section`** — titled link to a separate page for that section's data.
+  Options: `title`, `items`. A section with `id` and `title` links to
+  `/section/<id>`; the section page renders its `items`.
 - **`each`** — repeat `items` for each value in `over`. Options: `over`
   (required), `as` (variable name, default `item`), `empty` (text when the list
   is empty), `items`.
@@ -161,7 +214,7 @@ Common options for every element:
 Any string value can contain `{{ expression }}`. A single expression returns
 the raw value (list, object, number); text interpolates as a string.
 
-- Paths: `summary.runs`, `runs.0.model`, `row.usage.tokens_total`
+- Paths: `jobs.0.job`, `runs.0.status`, `row.duration_seconds`
 - Operators: `!`, `-`, `+`, `-`, `*`, `/`, `%`, `==`, `!=`, `<`, `>`, `<=`,
   `>=`, `&&`, `||`, `?:` (ternary), `(...)`
 - Filters after `|`: `{{ runs | where('status', 'failed') | count }}`
@@ -195,45 +248,26 @@ Available filters:
 ## Page behavior
 
 - The page renders fully on the server. Top-level elements refresh with HTMX
-  every `server.refresh` interval; section bodies refresh without losing their
-  open state.
+  every `server.refresh` interval.
+- Sections are links to dedicated pages (`/section/<id>`) that show the
+  section's data and refresh on the same interval.
 - Tables send HTMX GET requests to `/element/<id>` for filters and paging.
   Top-level elements refresh through `/partial/<id>`.
-- Log buttons load `/log/:slug/:index` into a native dialog.
+- Log buttons load `/log/:job/:index` into a native dialog.
 - HTMX is bundled with the package. No CDN is used.
-- The JSON routes `/api/status` and `/api/log/:slug/:index` return the same data
-  shape as the earlier Python dashboard.
+- The JSON routes `/api/status` and `/api/log/:job/:index` return the same data
+  the dashboard renders.
 
 ## Data sources
 
-- **Logs**: each `logs_dir/<job>.log` file holds one or more runs. A run starts
-  with `[YYYY-MM-DDTHH:MM:SSZ] starting automation <job> in <cwd>`. Lines with
-  model attempts, sessions, usage limits, `DONE`, `FAILED` and error hints fill
-  the run status.
-- **Crontab**: when `crontab: true`, `crontab -l` is read. A line counts as a
-  job when its command matches one of `runner_names` followed by a job name.
-- **Prompts**: `<prompts_dir>/<job>.txt` marks `has_prompt`.
-- **Active runs**: `/proc/*/cmdline` is checked for a matching job name and
-  runner name.
-- **Usage**: when `usage_db` is set, session token and cost data is read
-  read-only from the table `usage_table`. It expects the columns `id`, `model`,
-  `tokens_input`, `tokens_output`, `tokens_reasoning`, `tokens_cache_read`,
-  `tokens_cache_write`, `cost`, and `time_updated`. Missing files or tables are
-  ignored.
-
-## Using existing logs
-
-Example sources for the earlier freebuff layout:
-
-```yaml
-sources:
-  logs_dir: ~/.local/share/freebuff-automations/logs
-  prompts_dir: ~/.local/share/freebuff-automations/prompts
-  crontab: true
-  runner_names: [opencode-automation-runner, freebuff-automation-runner]
-  usage_db: ~/.local/share/opencode/opencode.db
-  usage_table: session_v2
-```
+- **Logs**: each `logs_dir/<job>.log` file is parsed into runs using `parse`.
+  The job name comes from the filename.
+- **Crontab**: when `crontab: true` and `cron_match` is set, `crontab -l` is
+  read. The `job` named capture (or capture group 1) selects the job name for a
+  matching command line.
+- **Active runs**: when `active_match` is set, `/proc/*/cmdline` is scanned for
+  a process whose args contain the job name and one of the `active_match`
+  strings.
 
 ## Development
 
