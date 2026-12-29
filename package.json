@@ -1,6 +1,6 @@
 {
   "name": "lecron-james",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Config-driven cron run dashboard rendered with HTMX",
   "repository": {
     "type": "git",
